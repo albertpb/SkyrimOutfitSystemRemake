@@ -19,9 +19,16 @@ export interface ArmorInfo {
   weight: number;
 }
 
-export function WardrobesPanel({ plugins, items, outfits, variants, selectedOutfit, selectedVariant, selectedPlugin, query, variantItems, onOutfitSelect, onVariantSelect, onPluginSelect, onQueryChange, onItemAdd, onItemRemove, onOutfitAdd, onOutfitRemove, onVariantAdd, onVariantRemove }: { plugins: PluginInfo[]; items: ArmorInfo[]; outfits: string[]; variants: string[]; selectedOutfit: string; selectedVariant: string; selectedPlugin: string; query: string; variantItems: string[]; onOutfitSelect: (outfit: string) => void; onVariantSelect: (variant: string) => void; onPluginSelect: (plugin: string) => void; onQueryChange: (query: string) => void; onItemAdd: (name: string) => void; onItemRemove: (name: string) => void; onOutfitAdd: () => void; onOutfitRemove: () => void; onVariantAdd: () => void; onVariantRemove: () => void }) {
+interface PreviewState {
+  state: "idle" | "opening" | "shown" | "waiting" | "ended" | "unavailable";
+  imageUrl?: string;
+  reason?: string;
+}
+
+export function WardrobesPanel({ plugins, items, outfits, variants, selectedOutfit, selectedVariant, selectedPlugin, query, variantItems, preview, onPreviewOrbit, onItemHover, onOutfitSelect, onVariantSelect, onPluginSelect, onQueryChange, onItemAdd, onItemRemove, onOutfitAdd, onOutfitRemove, onVariantAdd, onVariantRemove }: { plugins: PluginInfo[]; items: ArmorInfo[]; outfits: string[]; variants: string[]; selectedOutfit: string; selectedVariant: string; selectedPlugin: string; query: string; variantItems: ArmorInfo[]; preview: PreviewState; onPreviewOrbit: (dx: number) => void; onItemHover: (item: ArmorInfo | null) => void; onOutfitSelect: (outfit: string) => void; onVariantSelect: (variant: string) => void; onPluginSelect: (plugin: string) => void; onQueryChange: (query: string) => void; onItemAdd: (item: ArmorInfo) => void; onItemRemove: (formId: string) => void; onOutfitAdd: () => void; onOutfitRemove: () => void; onVariantAdd: () => void; onVariantRemove: () => void }) {
   const filteredItems = items.filter((item) => item.name.toLowerCase().includes(query.toLowerCase()));
   const visiblePlugins = plugins.filter((plugin) => plugin.armorCount > 0);
+  const canAddItems = Boolean(selectedOutfit && selectedVariant);
   const pluginLabel = (plugin: PluginInfo) => `${plugin.name} (${plugin.type} · ${plugin.armorCount} items)`;
   const pluginOptions = visiblePlugins.map(pluginLabel);
   const selectPlugin = (label: string) => {
@@ -41,24 +48,25 @@ export function WardrobesPanel({ plugins, items, outfits, variants, selectedOutf
         <section className="ornamental-panel relative p-3">
           <OrnamentalCorners />
           <div className="preview-stage flex h-full min-h-[34rem] flex-col items-center justify-center overflow-hidden">
-            <div className="character-silhouette" aria-hidden="true"><span></span></div>
+            {preview.state === "shown" && preview.imageUrl && <img className="absolute inset-0 h-full w-full -translate-y-[15px] object-cover" src={preview.imageUrl} alt="Player character preview" draggable={false} />}
+            {preview.state !== "shown" && <p className="relative max-w-[15rem] text-center text-[1.1rem] text-parchment/70">{preview.state === "opening" ? "Loading player preview..." : preview.state === "unavailable" ? "Phantasm is not available." : preview.state === "waiting" ? "Preview is waiting for the renderer." : "Player preview is unavailable."}</p>}
             <p className="relative mt-auto pb-16 text-center text-[1.38rem] uppercase tracking-[0.18em] text-gold/80">3D character preview</p>
-            <button className="preview-arrow left-5" aria-label="Previous actor"><ChevronLeft /></button>
-            <button className="preview-arrow right-5" aria-label="Next actor"><ChevronRight /></button>
+            <button className="preview-arrow left-5" aria-label="Rotate preview left" onClick={() => onPreviewOrbit(-30)}><ChevronLeft /></button>
+            <button className="preview-arrow right-5" aria-label="Rotate preview right" onClick={() => onPreviewOrbit(30)}><ChevronRight /></button>
           </div>
         </section>
 
-        <section className="ornamental-panel min-h-0 p-5">
+        <section className="ornamental-panel flex min-h-0 flex-col p-5">
           <OrnamentalCorners />
           <span className="skyrim-watermark" aria-hidden="true" />
           <header className="mb-5 flex items-center gap-3 text-[1.86rem] text-gold"><Shirt size={30} /><h2>Variant Items</h2></header>
           <p className="mb-6 text-[1.26rem] italic text-parchment/75">Double-click a plugin item to add it to this variant.</p>
-          <div className="space-y-2 overflow-y-auto pr-2">
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-2">
             {variantItems.length ? variantItems.map((item) => (
-              <article className="item-card flex items-center gap-4" key={item}>
+              <article className="item-card flex items-center gap-4" key={item.formId}>
                 <div className="item-thumbnail"><PackageOpen size={28} /></div>
-                <div className="min-w-0 flex-1"><h3 className="truncate text-[1.44rem]">{item}</h3><p className="text-[1.14rem] text-parchment/65">Visual slot</p></div>
-                <button className="icon-button" onClick={() => onItemRemove(item)} aria-label={`Remove ${item}`}><X size={20} /></button>
+                <div className="min-w-0 flex-1"><h3 className="truncate text-[1.44rem]">{item.name}</h3><p className="text-[1.14rem] text-parchment/65">{item.slot}</p></div>
+                <button className="icon-button" onClick={() => onItemRemove(item.formId)} aria-label={`Remove ${item.name}`}><X size={20} /></button>
               </article>
             )) : <p className="empty-state">No items in this variant.</p>}
           </div>
@@ -73,7 +81,7 @@ export function WardrobesPanel({ plugins, items, outfits, variants, selectedOutf
             {!selectedPlugin && <p className="empty-state">Select a plugin to load its armor items.</p>}
             {selectedPlugin && !items.length && <p className="empty-state">No playable armor items found in this plugin.</p>}
             {filteredItems.map((item) => (
-              <button className="plugin-item" key={item.formId} onDoubleClick={() => onItemAdd(item.name)}>
+              <button className="plugin-item" key={item.formId} title={canAddItems ? "Double-click to add to this variant" : "Hover to preview. Select an outfit and variant to add it."} onMouseEnter={() => onItemHover(item)} onMouseLeave={() => onItemHover(null)} onDoubleClick={() => onItemAdd(item)}>
                 <div className="item-thumbnail"><PackageOpen size={27} /></div>
                 <div className="min-w-0 flex-1 text-left"><h3 className="truncate text-[1.38rem]">{item.name}</h3><p className="truncate text-[1.08rem] text-parchment/65">{item.plugin} · {item.type} · {item.formId}</p></div>
                 <span className="slot-badge">{item.slot}</span>

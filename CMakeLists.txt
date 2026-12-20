@@ -16,8 +16,13 @@ add_subdirectory(external/CommonLibSSE-NG)
 add_library(${PROJECT_NAME} SHARED src/main.cpp)
 
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
-target_include_directories(${PROJECT_NAME} PRIVATE external/MagelightUI/api)
+target_include_directories(${PROJECT_NAME} PRIVATE
+    external/MagelightUI/api
+    "${CMAKE_SOURCE_DIR}/../Phantasm/api"
+)
 target_link_libraries(${PROJECT_NAME} PRIVATE CommonLibSSE::CommonLibSSE)
+find_package(nlohmann_json CONFIG REQUIRED)
+target_link_libraries(${PROJECT_NAME} PRIVATE nlohmann_json::nlohmann_json)
 
 find_program(NPM_EXECUTABLE npm REQUIRED)
 

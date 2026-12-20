@@ -12,10 +12,22 @@ interface ArmorListPayload {
   items: ArmorInfo[];
 }
 
+interface PreviewPayload {
+  state: "idle" | "opening" | "shown" | "waiting" | "ended" | "unavailable";
+  imageUrl?: string;
+  reason?: string;
+}
+
+interface StoredVariant { name: string; items: ArmorInfo[]; }
+interface StoredOutfit { name: string; variants: StoredVariant[]; }
+interface StoredWardrobes { outfits: StoredOutfit[]; hoverPreview: boolean; }
+
 export function App() {
   const send = useSend();
   const plugins = useChannel<PluginInfo[]>("plugins:list", []);
   const armorList = useChannel<ArmorListPayload>("items:list", { plugin: "", items: [] });
+  const preview = useChannel<PreviewPayload>("preview:state", { state: "idle" });
+  const storedWardrobes = useChannel<StoredWardrobes | null>("outfits:state", null);
   const [screen, setScreen] = useState<Screen>("wardrobes");
   const [enabled, setEnabled] = useState(true);
   const [query, setQuery] = useState("");
@@ -26,9 +38,42 @@ export function App() {
   const [showAddOutfit, setShowAddOutfit] = useState(false);
   const [showAddVariant, setShowAddVariant] = useState(false);
   const [selectedPlugin, setSelectedPlugin] = useState("");
-  const [variantItems, setVariantItems] = useState<string[]>([]);
+  const [variantItems, setVariantItems] = useState<Record<string, ArmorInfo[]>>({});
+  const [hoveredItem, setHoveredItem] = useState<ArmorInfo | null>(null);
+  const [hoverPreview, setHoverPreview] = useState(false);
+  const [wardrobesLoaded, setWardrobesLoaded] = useState(false);
 
   useEffect(() => send("plugins:request"), [send]);
+  useEffect(() => send("outfits:request"), [send]);
+  useEffect(() => {
+    if (!storedWardrobes || wardrobesLoaded) return;
+    const nextVariants: Record<string, string[]> = {};
+    const nextItems: Record<string, ArmorInfo[]> = {};
+    for (const outfit of storedWardrobes.outfits) {
+      nextVariants[outfit.name] = outfit.variants.map((variant) => variant.name);
+      for (const variant of outfit.variants) nextItems[`${outfit.name}\u0000${variant.name}`] = variant.items;
+    }
+    setOutfits(storedWardrobes.outfits.map((outfit) => outfit.name));
+    setOutfitVariants(nextVariants);
+    setVariantItems(nextItems);
+    setHoverPreview(storedWardrobes.hoverPreview);
+    setWardrobesLoaded(true);
+  }, [storedWardrobes, wardrobesLoaded]);
+  useEffect(() => {
+    send("preview:open");
+    return () => send("preview:close");
+  }, [send]);
+  useEffect(() => {
+    const openPreview = () => {
+      if (!document.hidden) send("preview:open");
+    };
+    document.addEventListener("visibilitychange", openPreview);
+    window.addEventListener("focus", openPreview);
+    return () => {
+      document.removeEventListener("visibilitychange", openPreview);
+      window.removeEventListener("focus", openPreview);
+    };
+  }, [send]);
 
   const selectPlugin = (plugin: string) => {
     setSelectedPlugin(plugin);
@@ -36,8 +81,35 @@ export function App() {
     send("plugins:select", plugin);
   };
 
-  const addItem = (name: string) => {
-    setVariantItems((current) => current.includes(name) ? current : [...current, name]);
+  const variantKey = (outfit: string, variant: string) => `${outfit}\u0000${variant}`;
+  const selectedItems = selectedOutfit && selectedVariant ? variantItems[variantKey(selectedOutfit, selectedVariant)] ?? [] : [];
+  const previewItems = hoverPreview && hoveredItem && !selectedItems.some((item) => item.formId === hoveredItem.formId) ? [...selectedItems, hoveredItem] : selectedItems;
+  const previewItemFormIds = previewItems.map((item) => item.formId).join(",");
+
+  useEffect(() => setHoveredItem(null), [selectedOutfit, selectedVariant, selectedPlugin]);
+
+  useEffect(() => {
+    send("preview:set-items", { items: previewItems.map((item) => item.formId) });
+  }, [send, previewItemFormIds]);
+
+  useEffect(() => {
+    if (!wardrobesLoaded) return;
+    send("outfits:save", {
+      hoverPreview,
+      outfits: outfits.map((name) => ({
+        name,
+        variants: (outfitVariants[name] ?? ["Default"]).map((variant) => ({ name: variant, items: variantItems[variantKey(name, variant)] ?? [] }))
+      }))
+    });
+  }, [send, wardrobesLoaded, hoverPreview, outfits, outfitVariants, variantItems]);
+
+  const addItem = (item: ArmorInfo) => {
+    if (!selectedOutfit || !selectedVariant) return;
+    const key = variantKey(selectedOutfit, selectedVariant);
+    setVariantItems((current) => {
+      const items = current[key] ?? [];
+      return items.some((currentItem) => currentItem.formId === item.formId) ? current : { ...current, [key]: [...items, item] };
+    });
   };
 
   const toggleEnabled = (checked: boolean) => {
@@ -45,9 +117,11 @@ export function App() {
     send("options:set-enabled", { enabled: checked });
   };
 
-  const removeItem = (name: string) => {
-    setVariantItems((current) => current.filter((item) => item !== name));
-    send("wardrobe:remove-item", { name });
+  const removeItem = (formId: string) => {
+    if (!selectedOutfit || !selectedVariant) return;
+    const key = variantKey(selectedOutfit, selectedVariant);
+    setVariantItems((current) => ({ ...current, [key]: (current[key] ?? []).filter((item) => item.formId !== formId) }));
+    send("wardrobe:remove-item", { formId });
   };
 
   const addOutfit = (name: string) => {
@@ -108,8 +182,8 @@ export function App() {
       <div className="app-layout grid h-[calc(100vh-6.5rem)] grid-cols-[15rem_minmax(0,1fr)]">
         <Sidebar screen={screen} onScreenChange={setScreen} onClose={() => send("wardrobe:close")} />
         <section className="min-h-0 overflow-hidden">
-          {screen === "options" && <OptionsPanel enabled={enabled} onEnabledChange={toggleEnabled} />}
-          {screen === "wardrobes" && <WardrobesPanel plugins={plugins} items={armorList.plugin === selectedPlugin ? armorList.items : []} outfits={outfits} variants={selectedOutfit ? outfitVariants[selectedOutfit] ?? ["Default"] : []} selectedOutfit={selectedOutfit} selectedVariant={selectedVariant} selectedPlugin={selectedPlugin} query={query} variantItems={variantItems} onOutfitSelect={selectOutfit} onVariantSelect={setSelectedVariant} onPluginSelect={selectPlugin} onQueryChange={setQuery} onItemAdd={addItem} onItemRemove={removeItem} onOutfitAdd={() => setShowAddOutfit(true)} onOutfitRemove={removeOutfit} onVariantAdd={() => setShowAddVariant(true)} onVariantRemove={removeVariant} />}
+          {screen === "options" && <OptionsPanel enabled={enabled} hoverPreview={hoverPreview} onEnabledChange={toggleEnabled} onHoverPreviewChange={(checked) => { setHoverPreview(checked); if (!checked) setHoveredItem(null); }} />}
+          {screen === "wardrobes" && <WardrobesPanel plugins={plugins} items={armorList.plugin === selectedPlugin ? armorList.items : []} outfits={outfits} variants={selectedOutfit ? outfitVariants[selectedOutfit] ?? ["Default"] : []} selectedOutfit={selectedOutfit} selectedVariant={selectedVariant} selectedPlugin={selectedPlugin} query={query} variantItems={selectedItems} preview={preview} onPreviewOrbit={(dx) => send("preview:orbit", { dx, dy: 0 })} onItemHover={hoverPreview ? setHoveredItem : () => undefined} onOutfitSelect={selectOutfit} onVariantSelect={setSelectedVariant} onPluginSelect={selectPlugin} onQueryChange={setQuery} onItemAdd={addItem} onItemRemove={removeItem} onOutfitAdd={() => setShowAddOutfit(true)} onOutfitRemove={removeOutfit} onVariantAdd={() => setShowAddVariant(true)} onVariantRemove={removeVariant} />}
           {(screen === "add-npcs" || screen === "managed-npcs") && <PlaceholderPanel />}
         </section>
       </div>

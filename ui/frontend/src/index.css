@@ -640,7 +640,27 @@ body {
 
 * {
   scrollbar-color: #8a704d #1b1611;
-  scrollbar-width: thin;
+  scrollbar-width: auto;
+}
+
+::-webkit-scrollbar {
+  width: 14px;
+  height: 14px;
+}
+
+::-webkit-scrollbar-track {
+  background: #1b1611;
+  border-left: 1px solid #4f3f2a;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #8a704d;
+  border: 3px solid #1b1611;
+  border-radius: 8px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #b4935f;
 }
 
 @media (max-width: 1100px) {
