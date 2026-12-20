@@ -1,0 +1,88 @@
+import { Field } from "./Field";
+import { ChevronLeft, ChevronRight, Layers3, Minus, PackageOpen, Plus, Puzzle, Search, Shirt, Weight, X } from "lucide-react";
+import { SkyrimSelect } from "./SkyrimSelect";
+import { OrnamentalCorners } from "./OrnamentalCorners";
+
+export interface PluginInfo {
+  name: string;
+  type: "ESM" | "ESP" | "ESL";
+  loadOrder: string;
+  armorCount: number;
+}
+
+export interface ArmorInfo {
+  name: string;
+  plugin: string;
+  formId: string;
+  slot: string;
+  type: string;
+  weight: number;
+}
+
+export function WardrobesPanel({ plugins, items, outfits, variants, selectedOutfit, selectedVariant, selectedPlugin, query, variantItems, onOutfitSelect, onVariantSelect, onPluginSelect, onQueryChange, onItemAdd, onItemRemove, onOutfitAdd, onOutfitRemove, onVariantAdd, onVariantRemove }: { plugins: PluginInfo[]; items: ArmorInfo[]; outfits: string[]; variants: string[]; selectedOutfit: string; selectedVariant: string; selectedPlugin: string; query: string; variantItems: string[]; onOutfitSelect: (outfit: string) => void; onVariantSelect: (variant: string) => void; onPluginSelect: (plugin: string) => void; onQueryChange: (query: string) => void; onItemAdd: (name: string) => void; onItemRemove: (name: string) => void; onOutfitAdd: () => void; onOutfitRemove: () => void; onVariantAdd: () => void; onVariantRemove: () => void }) {
+  const filteredItems = items.filter((item) => item.name.toLowerCase().includes(query.toLowerCase()));
+  const visiblePlugins = plugins.filter((plugin) => plugin.armorCount > 0);
+  const pluginLabel = (plugin: PluginInfo) => `${plugin.name} (${plugin.type} · ${plugin.armorCount} items)`;
+  const pluginOptions = visiblePlugins.map(pluginLabel);
+  const selectPlugin = (label: string) => {
+    const plugin = visiblePlugins.find((candidate) => pluginLabel(candidate) === label);
+    if (plugin) onPluginSelect(plugin.name);
+  };
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="selector-bar grid grid-cols-[23rem_minmax(22rem,1fr)_minmax(28rem,1.15fr)] gap-0 px-3 py-4">
+        <div className="px-3"><Field label="Outfit selector" icon={<Shirt size={25} />} actions={<><button className="selector-action" type="button" title="Add outfit" aria-label="Add outfit" onClick={onOutfitAdd}><Plus /></button><button className="selector-action" type="button" title="Remove outfit" aria-label="Remove outfit" disabled={!selectedOutfit} onClick={onOutfitRemove}><Minus /></button></>}><SkyrimSelect options={outfits} value={selectedOutfit} placeholder="Select an outfit" onChange={onOutfitSelect} /></Field></div>
+        <div className="px-5"><Field label="Variant selector" icon={<Layers3 size={25} />} actions={<><button className="selector-action" type="button" title="Add variant" aria-label="Add variant" disabled={!selectedOutfit} onClick={onVariantAdd}><Plus /></button><button className="selector-action" type="button" title="Remove variant" aria-label="Remove variant" disabled={!selectedVariant || selectedVariant === "Default"} onClick={onVariantRemove}><Minus /></button></>}><SkyrimSelect options={variants} value={selectedVariant} placeholder="Select a variant" onChange={onVariantSelect} /></Field></div>
+        <div className="px-5"><Field label="Plugin selector" icon={<Puzzle size={25} />}><SkyrimSelect options={pluginOptions} placeholder="Select a plugin" searchable searchPlaceholder="Search plugins..." onChange={selectPlugin} /></Field></div>
+      </div>
+
+      <div className="wardrobe-grid grid min-h-0 flex-1 grid-cols-[23rem_minmax(22rem,1fr)_minmax(28rem,1.15fr)] gap-3 p-3">
+        <section className="ornamental-panel relative p-3">
+          <OrnamentalCorners />
+          <div className="preview-stage flex h-full min-h-[34rem] flex-col items-center justify-center overflow-hidden">
+            <div className="character-silhouette" aria-hidden="true"><span></span></div>
+            <p className="relative mt-auto pb-16 text-center text-[1.38rem] uppercase tracking-[0.18em] text-gold/80">3D character preview</p>
+            <button className="preview-arrow left-5" aria-label="Previous actor"><ChevronLeft /></button>
+            <button className="preview-arrow right-5" aria-label="Next actor"><ChevronRight /></button>
+          </div>
+        </section>
+
+        <section className="ornamental-panel min-h-0 p-5">
+          <OrnamentalCorners />
+          <span className="skyrim-watermark" aria-hidden="true" />
+          <header className="mb-5 flex items-center gap-3 text-[1.86rem] text-gold"><Shirt size={30} /><h2>Variant Items</h2></header>
+          <p className="mb-6 text-[1.26rem] italic text-parchment/75">Double-click a plugin item to add it to this variant.</p>
+          <div className="space-y-2 overflow-y-auto pr-2">
+            {variantItems.length ? variantItems.map((item) => (
+              <article className="item-card flex items-center gap-4" key={item}>
+                <div className="item-thumbnail"><PackageOpen size={28} /></div>
+                <div className="min-w-0 flex-1"><h3 className="truncate text-[1.44rem]">{item}</h3><p className="text-[1.14rem] text-parchment/65">Visual slot</p></div>
+                <button className="icon-button" onClick={() => onItemRemove(item)} aria-label={`Remove ${item}`}><X size={20} /></button>
+              </article>
+            )) : <p className="empty-state">No items in this variant.</p>}
+          </div>
+        </section>
+
+        <section className="ornamental-panel flex min-h-0 flex-col p-5">
+          <OrnamentalCorners />
+          <span className="skyrim-watermark" aria-hidden="true" />
+          <header className="mb-4 flex items-center gap-3 text-[1.86rem] text-gold"><Puzzle size={30} /><h2>Plugin Items</h2></header>
+          <label className="search-box mb-4 flex items-center gap-3"><Search size={22} /><input placeholder="Search items..." value={query} onChange={(event) => onQueryChange(event.target.value)} /></label>
+          <div className="space-y-1 overflow-y-auto pr-2">
+            {!selectedPlugin && <p className="empty-state">Select a plugin to load its armor items.</p>}
+            {selectedPlugin && !items.length && <p className="empty-state">No playable armor items found in this plugin.</p>}
+            {filteredItems.map((item) => (
+              <button className="plugin-item" key={item.formId} onDoubleClick={() => onItemAdd(item.name)}>
+                <div className="item-thumbnail"><PackageOpen size={27} /></div>
+                <div className="min-w-0 flex-1 text-left"><h3 className="truncate text-[1.38rem]">{item.name}</h3><p className="truncate text-[1.08rem] text-parchment/65">{item.plugin} · {item.type} · {item.formId}</p></div>
+                <span className="slot-badge">{item.slot}</span>
+                <span className="flex min-w-[4.5rem] items-center justify-end gap-2 text-[1.14rem]"><Weight size={16} />{item.weight.toFixed(1)}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}

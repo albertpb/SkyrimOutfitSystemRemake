@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Skyrim Outfit System</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main class="menu-frame">
+      <aside class="sidebar">
+        <div class="brand"><strong>SOS</strong><span>Skyrim Outfit System</span><small>Remake</small></div>
+        <nav id="main-navigation" aria-label="Main navigation">
+          <button class="nav-item active" type="button" data-screen="options">Options</button>
+          <button class="nav-item" type="button" data-screen="wardrobes">Wardrobes</button>
+          <button class="nav-item" type="button" data-screen="add-npcs">Add NPCs</button>
+          <button class="nav-item" type="button" data-screen="managed-npcs">Managed NPCs</button>
+        </nav>
+        <button class="close-button" type="button" id="close-menu">Close</button>
+      </aside>
+
+      <section class="screen active" id="options-screen" aria-label="Options">
+        <label class="toggle-row" for="enabled-toggle">
+          <input id="enabled-toggle" type="checkbox" checked />
+          <span class="checkbox" aria-hidden="true"></span>
+          <span>Enabled</span>
+        </label>
+      </section>
+
+      <section class="screen" id="wardrobes-screen" aria-labelledby="wardrobes-title" hidden>
+        <h1 id="wardrobes-title" class="visually-hidden">Wardrobes</h1>
+        <div class="wardrobe-grid">
+          <section class="outfit-column" aria-label="Outfit preview">
+            <label class="field-label">Outfit selector
+              <select id="outfit-select">
+                <option>Jenassa - Default</option>
+                <option>Jenassa - Travel</option>
+                <option>Jenassa - Combat</option>
+              </select>
+            </label>
+            <div class="preview-placeholder"><span>Preview</span><small>3D preview planned for a later stage</small></div>
+          </section>
+
+          <section class="variants-column" aria-label="Outfit variants">
+            <label class="field-label">Variant selector
+              <select id="variant-select">
+                <option>Default variant</option>
+                <option>Winter variant</option>
+                <option>Combat variant</option>
+              </select>
+            </label>
+            <div class="column-heading">Variant items</div>
+            <div class="variant-list" id="variant-list" role="listbox"></div>
+          </section>
+
+          <section class="plugins-column" aria-label="Plugin items">
+            <label class="field-label">Plugin selector
+              <select id="plugin-select"></select>
+            </label>
+            <input id="item-search" type="search" placeholder="Search items..." autocomplete="off" aria-label="Search plugin items" />
+            <div class="item-list" id="item-list" role="listbox"></div>
+          </section>
+        </div>
+      </section>
+
+      <section class="screen placeholder-screen" id="add-npcs-screen" hidden>
+        <h1>Add NPCs</h1>
+        <p>NPC selection will be added after the wardrobe workflow is connected to the plugin.</p>
+      </section>
+
+      <section class="screen placeholder-screen" id="managed-npcs-screen" hidden>
+        <h1>Managed NPCs</h1>
+        <p>Managed actor assignments will appear here.</p>
+      </section>
+    </main>
+    <script src="./app.js"></script>
+  </body>
+</html>

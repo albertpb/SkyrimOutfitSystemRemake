@@ -1,0 +1,15 @@
+{
+  "modId": "SkyrimOutfitSystemRemake",
+  "name": "Skyrim Outfit System Remake",
+  "minHost": "1.0.0",
+  "views": {
+    "wardrobe": {
+      "path": "views/wardrobe/index.html",
+      "layer": "panel",
+      "fullscreen": true,
+      "startVisible": false,
+      "hotkey": "F8",
+      "gamepad": "navigation"
+    }
+  }
+}

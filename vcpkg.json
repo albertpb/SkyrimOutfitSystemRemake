@@ -1,0 +1,8 @@
+{
+  "name": "skyrim-outfit-system-remake",
+  "version-string": "0.1.0",
+  "dependencies": [
+    "rapidcsv",
+    "spdlog"
+  ]
+}

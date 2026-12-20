@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="160" height="160" viewBox="0 0 160 160">
+ <defs>
+  <g id="knot" fill="none" stroke-linejoin="round" stroke-linecap="round">
+   <path d="M0-34 34 0 0 34-34 0Z M0-27 27 0 0 27-27 0Z" stroke-width=".8"/>
+   <path d="M-16-16 C-32-32-32-45-20-45 C-7-45-8-23 0-15 L15 0 C23 8 45 7 45 20 C45 32 32 32 16 16 L0 0 -16 16 C-32 32-45 32-45 20 C-45 7-23 8-15 0 L0-15 C8-23 7-45 20-45 C32-45 32-32 16-16 L0 0 16 16" stroke-width="1.2"/>
+   <path d="M-7 0 0-7 7 0 0 7Z" stroke-width=".9"/>
+  </g>
+  <g id="tile" stroke="#b99a65" fill="none">
+   <path d="M0 80 80 0 160 80 80 160Z M0 88 88 0 M72 0 160 88 M160 72 72 160 M88 160 0 72" stroke-width=".65" opacity=".42"/>
+   <use xlink:href="#knot" transform="translate(80 80)" opacity=".85"/>
+   <path d="M72 13 80 21 88 13 M72 147 80 139 88 147 M13 72 21 80 13 88 M147 72 139 80 147 88" stroke-width="1"/>
+   <path d="M0-13 13 0 0 13-13 0Z M0-7 7 0 0 7-7 0Z" stroke-width=".9"/>
+   <path d="M160-13 173 0 160 13 147 0Z M160-7 167 0 160 7 153 0Z M0 147 13 160 0 173-13 160Z M0 153 7 160 0 167-7 160Z M160 147 173 160 160 173 147 160Z M160 153 167 160 160 167 153 160Z" stroke-width=".9"/>
+  </g>
+ </defs>
+ <use xlink:href="#tile" opacity=".28"/>
+</svg>
