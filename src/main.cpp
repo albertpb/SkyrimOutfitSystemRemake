@@ -14,6 +14,8 @@
 #include <nlohmann/json.hpp>
 #include "OutfitRuntime.h"
 
+#include <spdlog/sinks/basic_file_sink.h>
+
 #include <Windows.h>
 
 #include <algorithm>
@@ -25,6 +27,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <memory>
 #include <optional>
@@ -45,8 +48,6 @@ namespace
     PHANTASM_API::ViewId g_previewView = 0;
     PHANTASM_API::ViewId g_npcPreviewView = 0;
     RE::ActorHandle g_previewActor;
-    bool g_creatingPreviewActor = false;
-    bool g_previewActorInUse = false;
     std::vector<RE::FormID> g_previewEquipment;
     nlohmann::json g_outfits = {
         { "outfits", nlohmann::json::array() },
@@ -146,10 +147,20 @@ namespace
         std::uint32_t generation;
     };
 
-    struct RuntimeConfigRequest
+    // Magelight calls JS listeners on its own page thread, where RE:: and this plugin's state are off limits.
+    // Listeners copy their argument and do the rest here, on the game thread and in call order.
+    void PostToGame(std::function<void()> work)
     {
-        nlohmann::json config;
-    };
+        auto* boxed = new std::function<void()>(std::move(work));
+        const auto run = [](void* user) {
+            const std::unique_ptr<std::function<void()>> task(static_cast<std::function<void()>*>(user));
+            (*task)();
+        };
+        if (!g_magelight.v4() || g_magelight.v4()->PostGameTask(run, boxed) != MAGELIGHT_API::Result::Ok) {
+            delete boxed;
+            SKSE::log::error("Could not schedule work on the game thread");
+        }
+    }
 
     std::string HexIndex(std::uint32_t value, int width);
 
@@ -358,19 +369,37 @@ namespace
         SKSE::log::info("Phantasm {} is available for wardrobe previews", api->pluginVersion);
     }
 
+    // Removes a preview actor from the world and, once its cell is purged, from the save.
+    void DeletePreviewActor(RE::Actor& actor)
+    {
+        if (actor.IsDeleted()) return;
+        SKSE::log::info("Deleting DummyOutfit preview actor {:08X}", actor.GetFormID());
+        if (!actor.IsDisabled()) actor.Disable();
+        actor.SetDelete(true);
+    }
+
+    void RetirePreviewActor()
+    {
+        const auto handle = g_previewActor;
+        g_previewActor.reset();
+        const auto actor = handle.get();
+        if (!actor) return;
+        OutfitRuntime::ClearPreviewOutfit(actor->GetFormID());
+        // Phantasm closes its view in a later game task, so let that run before the actor goes away.
+        PostToGame([handle] {
+            if (const auto retired = handle.get()) DeletePreviewActor(*retired);
+        });
+    }
+
+    // The actor of the open preview. Its 3D may still be loading: Phantasm waits for it.
     RE::Actor* PreviewActor()
     {
-        if (const auto actor = g_previewActor.get(); actor && !actor->IsDeleted() && actor->Is3DLoaded()) {
-            auto location = RE::PlayerCharacter::GetSingleton()->GetPosition();
-            location.x += 5000.0F;
-            location.y += 5000.0F;
-            actor->SetPosition(location, false);
-            actor->EnableAI(false);
-            actor->SetCollision(false);
-            return actor.get();
-        }
-        g_previewActor.reset();
+        const auto actor = g_previewActor.get();
+        return actor && !actor->IsDeleted() ? actor.get() : nullptr;
+    }
 
+    RE::Actor* CreatePreviewActor()
+    {
         auto* player = RE::PlayerCharacter::GetSingleton();
         auto* data = RE::TESDataHandler::GetSingleton();
         auto* base = data ? data->LookupForm<RE::TESNPC>(kPreviewActorLocalId, kPluginFile) : nullptr;
@@ -381,22 +410,20 @@ namespace
         auto location = player->GetPosition();
         location.x += 5000.0F;
         location.y += 5000.0F;
-        g_creatingPreviewActor = true;
         const auto handle = data->CreateReferenceAtLocation(base, location, player->GetAngle(), player->GetParentCell(),
             player->GetWorldspace(), nullptr, nullptr, RE::ObjectRefHandle(), false, true);
-        g_creatingPreviewActor = false;
         auto reference = handle.get();
         auto* actor = reference ? reference->As<RE::Actor>() : nullptr;
         if (!actor) {
             SKSE::log::warn("Could not create the DummyOutfit preview actor");
             return nullptr;
         }
+        g_previewActor = actor->CreateRefHandle();
         // Reapply the off-scene transform without attaching a controller that can move it back into view.
         actor->SetPosition(location, false);
         actor->EnableAI(false);
         actor->SetCollision(false);
         actor->SetActivationBlocked(true);
-        g_previewActor = actor->CreateRefHandle();
         SKSE::log::info("Created DummyOutfit preview actor {:08X}", actor->GetFormID());
         return actor;
     }
@@ -429,51 +456,37 @@ namespace
         OpenWardrobePreview(actor);
     }
 
-    void ProcessPreviewOpen(void*)
+    void ProcessPreviewOpen()
     {
         if (g_previewView) return;
         if (!g_phantasm) {
             SendPreviewState("unavailable", {}, "phantasm-not-installed");
             return;
         }
-        g_previewActorInUse = true;
-        const auto* actor = PreviewActor();
+        // A view that ended by itself can leave its actor behind, possibly in another cell.
+        RetirePreviewActor();
+        auto* actor = CreatePreviewActor();
         if (!actor) {
-            g_previewActorInUse = false;
             SendPreviewState("unavailable", {}, "preview-actor-unavailable");
             SKSE::log::warn("Preview actor {}:{:08X} is unavailable", kPluginFile, kPreviewActorLocalId);
             return;
         }
         OutfitRuntime::SetPreviewOutfit(actor->GetFormID(), g_previewEquipment);
         OutfitRuntime::RefreshActor(actor->GetFormID());
-        if (!OpenWardrobePreview(const_cast<RE::Actor*>(actor))) {
-            g_previewActorInUse = false;
+        if (!OpenWardrobePreview(actor)) {
+            RetirePreviewActor();
             SendPreviewState("unavailable", {}, "open-refused");
             SKSE::log::warn("Phantasm refused the player preview");
-            return;
         }
     }
 
-    void OnPreviewOpen(MAGELIGHT_API::ViewId, const char*, void*)
-    {
-        SKSE::GetTaskInterface()->AddUITask([] { ProcessPreviewOpen(nullptr); });
-    }
+    void OnPreviewOpen(MAGELIGHT_API::ViewId, const char*, void*) { PostToGame(&ProcessPreviewOpen); }
 
     void ClosePreview()
     {
         if (g_phantasm && g_previewView) g_phantasm->CloseView(g_previewView);
         g_previewView = 0;
-        if (const auto actor = g_previewActor.get(); actor) {
-            auto location = RE::PlayerCharacter::GetSingleton()->GetPosition();
-            location.x += 5000.0F;
-            location.y += 5000.0F;
-            actor->SetPosition(location, false);
-            actor->EnableAI(false);
-            actor->SetCollision(false);
-            OutfitRuntime::ClearPreviewOutfit(actor->GetFormID());
-            OutfitRuntime::RefreshActor(actor->GetFormID());
-        }
-        g_previewActorInUse = false;
+        RetirePreviewActor();
         SendPreviewState("idle");
     }
 
@@ -484,12 +497,9 @@ namespace
         SendNpcPreviewState("idle");
     }
 
-    void OnPreviewClose(MAGELIGHT_API::ViewId, const char*, void*)
-    {
-        ClosePreview();
-    }
+    void OnPreviewClose(MAGELIGHT_API::ViewId, const char*, void*) { PostToGame(&ClosePreview); }
 
-    void OnWardrobeClose(MAGELIGHT_API::ViewId, const char*, void*)
+    void ProcessWardrobeClose()
     {
         ClosePreview();
         CloseNpcPreview();
@@ -500,6 +510,9 @@ namespace
         }
     }
 
+    void OnWardrobeClose(MAGELIGHT_API::ViewId, const char*, void*) { PostToGame(&ProcessWardrobeClose); }
+
+    // Runs on the game thread: see MagelightMod::acquire.
     void OnWardrobeHidden(MAGELIGHT_API::ViewId)
     {
         ClosePreview();
@@ -508,15 +521,15 @@ namespace
 
     void OnPreviewOrbit(MAGELIGHT_API::ViewId, const char* argument, void*)
     {
-        if (!g_phantasm || !g_previewView) return;
-        g_phantasm->Orbit(g_previewView, ReadJsonNumber(argument, "dx"), ReadJsonNumber(argument, "dy"));
+        PostToGame([dx = ReadJsonNumber(argument, "dx"), dy = ReadJsonNumber(argument, "dy")] {
+            if (g_phantasm && g_previewView) g_phantasm->Orbit(g_previewView, dx, dy);
+        });
     }
 
     void OnPreviewSetItems(MAGELIGHT_API::ViewId, const char* argument, void*)
     {
-        auto items = ReadPreviewItems(argument);
-        SKSE::GetTaskInterface()->AddUITask([items = std::move(items)]() mutable {
-            g_previewEquipment = std::move(items);
+        PostToGame([items = ReadPreviewItems(argument)] {
+            g_previewEquipment = items;
             ApplyPreviewEquipment();
         });
     }
@@ -898,36 +911,29 @@ namespace
         if (view && g_magelight.v4()) g_magelight.v4()->InteropCall(view, "outfits:state", g_outfits.dump().c_str());
     }
 
-    void ProcessRuntimeConfig(void* user)
+    void OnOutfitsRequested(MAGELIGHT_API::ViewId view, const char*, void*)
     {
-        std::unique_ptr<RuntimeConfigRequest> request(static_cast<RuntimeConfigRequest*>(user));
-        OutfitRuntime::Configure(request->config);
-        OutfitRuntime::RefreshAll();
+        PostToGame([view] { SendOutfits(view); });
     }
 
-    void QueueRuntimeConfig()
-    {
-        auto* request = new RuntimeConfigRequest{ g_outfits };
-        if (!g_magelight.v4() || g_magelight.v4()->PostGameTask(&ProcessRuntimeConfig, request) != MAGELIGHT_API::Result::Ok) {
-            delete request;
-            SKSE::log::error("Could not schedule visual outfit refresh");
-        }
-    }
-
-    void OnOutfitsRequested(MAGELIGHT_API::ViewId view, const char*, void*) { SendOutfits(view); }
-
-    void OnOutfitsSaved(MAGELIGHT_API::ViewId view, const char* argument, void*)
+    void ProcessOutfitsSave(MAGELIGHT_API::ViewId view, const std::string& argument)
     {
         try {
-            const auto parsed = nlohmann::json::parse(argument ? argument : "", nullptr, false);
+            const auto parsed = nlohmann::json::parse(argument, nullptr, false);
             if (parsed.is_discarded()) return;
             g_outfits = ValidateOutfits(parsed);
             SaveOutfits();
             SendOutfits(view);
-            QueueRuntimeConfig();
-        } catch (const nlohmann::json::exception&) {
-            SKSE::log::warn("Ignoring invalid outfit update from UI");
+            OutfitRuntime::Configure(g_outfits);
+            OutfitRuntime::RefreshAll();
+        } catch (const nlohmann::json::exception& error) {
+            SKSE::log::warn("Ignoring invalid outfit update from UI: {}", error.what());
         }
+    }
+
+    void OnOutfitsSaved(MAGELIGHT_API::ViewId view, const char* argument, void*)
+    {
+        PostToGame([view, text = std::string(argument ? argument : "")] { ProcessOutfitsSave(view, text); });
     }
 
     nlohmann::json AttributeJson(RE::ActorValueOwner& owner, RE::ActorValue value)
@@ -978,37 +984,41 @@ namespace
             base->GetLocalFormID() == kPreviewActorLocalId;
     }
 
+    // Deletes the actors that earlier versions, or a save made with the wardrobe open, left in the loaded game.
     void RemoveStalePreviewDummies()
     {
-        auto* processLists = RE::ProcessLists::GetSingleton();
-        if (!processLists) return;
-        RE::ActorHandle reusable;
-        processLists->ForAllActors([&](RE::Actor* actor) {
-            if (actor && IsPreviewDummy(*actor)) {
-                actor->EnableAI(false);
-                actor->SetCollision(false);
-                actor->Disable();
-                if (!actor->IsDeleted() && !reusable) reusable = actor->CreateRefHandle();
-                SKSE::log::info("Disabled stale DummyOutfit reference {:08X}", actor->GetFormID());
+        g_previewActor.reset();
+        std::vector<RE::FormID> stale;
+        {
+            const auto& [forms, lock] = RE::TESForm::GetAllForms();
+            const RE::BSReadLockGuard guard{ lock };
+            if (!forms) return;
+            for (const auto& [id, form] : *forms) {
+                if (!IsGeneratedId(id) || !form) continue;
+                const auto* actor = form->As<RE::Actor>();
+                if (actor && IsPreviewDummy(*actor)) stale.push_back(id);
             }
-            return RE::BSContainer::ForEachResult::kContinue;
-        });
-        g_previewActor = reusable;
+        }
+        for (const auto id : stale) {
+            if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(id)) DeletePreviewActor(*actor);
+        }
+        if (!stale.empty()) SKSE::log::info("Found {} stale DummyOutfit reference(s)", stale.size());
     }
 
+    // Catches stale actors that only appear when their cell attaches.
     class PreviewDummyCleanupSink final : public RE::BSTEventSink<RE::TESCellAttachDetachEvent>
     {
     public:
         RE::BSEventNotifyControl ProcessEvent(const RE::TESCellAttachDetachEvent* event, RE::BSTEventSource<RE::TESCellAttachDetachEvent>*) override
         {
-            if (!event || !event->attached || !event->reference || g_creatingPreviewActor || g_previewActorInUse) return RE::BSEventNotifyControl::kContinue;
+            if (!event || !event->attached || !event->reference) return RE::BSEventNotifyControl::kContinue;
             auto* actor = event->reference->As<RE::Actor>();
             if (!actor || !IsPreviewDummy(*actor)) return RE::BSEventNotifyControl::kContinue;
-            actor->EnableAI(false);
-            actor->SetCollision(false);
-            actor->Disable();
-            if (!actor->IsDeleted() && !g_previewActor) g_previewActor = actor->CreateRefHandle();
-            SKSE::log::info("Disabled attached stale DummyOutfit reference {:08X}", actor->GetFormID());
+            // The current actor also attaches, before its handle is stored; by the time this runs it is known.
+            PostToGame([handle = actor->CreateRefHandle()] {
+                if (handle == g_previewActor) return;
+                if (const auto stale = handle.get()) DeletePreviewActor(*stale);
+            });
             return RE::BSEventNotifyControl::kContinue;
         }
     } g_previewDummyCleanupSink;
@@ -1223,7 +1233,7 @@ namespace
         }
     }
 
-    void OnNpcPreviewClosed(MAGELIGHT_API::ViewId, const char*, void*) { CloseNpcPreview(); }
+    void OnNpcPreviewClosed(MAGELIGHT_API::ViewId, const char*, void*) { PostToGame(&CloseNpcPreview); }
 
     void OnNpcAdded(MAGELIGHT_API::ViewId view, const char* argument, void*)
     {
@@ -1438,6 +1448,23 @@ namespace
         SKSE::log::info("Sent loaded plugin list to Magelight view {}", g_wardrobeView);
     }
 
+    // Documents/My Games/Skyrim Special Edition/SKSE/SkyrimOutfitSystemRemake.log
+    void InitializeLog()
+    {
+        const auto directory = SKSE::log::log_directory();
+        if (!directory) return;
+        try {
+            auto sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>((*directory / "SkyrimOutfitSystemRemake.log").string(), true);
+            auto logger = std::make_shared<spdlog::logger>("SkyrimOutfitSystemRemake", std::move(sink));
+            logger->set_level(spdlog::level::info);
+            logger->flush_on(spdlog::level::info);
+            logger->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%l] [%t] %v");
+            spdlog::set_default_logger(std::move(logger));
+        } catch (const std::exception&) {
+            // The plugin works without a log, for example when the Documents folder is read-only.
+        }
+    }
+
     void OnSKSEMessage(SKSE::MessagingInterface::Message* message)
     {
         if (!message) return;
@@ -1460,7 +1487,9 @@ SKSEPluginInfo(
 
 SKSEPluginLoad(const SKSE::LoadInterface* skse)
 {
+    InitializeLog();
     SKSE::Init(skse);
+    SKSE::log::info("SkyrimOutfitSystemRemake 0.1.0 loading");
     OutfitRuntime::InstallHooks();
     SKSE::GetMessagingInterface()->RegisterListener(OnSKSEMessage);
     return true;
