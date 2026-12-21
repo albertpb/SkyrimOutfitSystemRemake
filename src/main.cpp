@@ -167,6 +167,38 @@ namespace
 
     std::string HexIndex(std::uint32_t value, int width);
 
+    // Plugins may hold text in a legacy code page, often in translated mods. JSON must be UTF-8, and nlohmann throws on
+    // anything else, so every game string passes through here before it reaches JSON or the UI.
+    std::string ToUtf8(std::string_view text)
+    {
+        if (text.empty()) return {};
+        const auto size = static_cast<int>(text.size());
+        if (::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), size, nullptr, 0) > 0) return std::string(text);
+        // With "Unicode UTF-8" enabled in Windows the system code page is UTF-8 itself, so assume Western European.
+        const UINT codePage = ::GetACP() == CP_UTF8 ? 1252 : CP_ACP;
+        std::wstring wide(static_cast<std::size_t>(::MultiByteToWideChar(codePage, 0, text.data(), size, nullptr, 0)), L'\0');
+        ::MultiByteToWideChar(codePage, 0, text.data(), size, wide.data(), static_cast<int>(wide.size()));
+        const auto wideSize = static_cast<int>(wide.size());
+        std::string utf8(static_cast<std::size_t>(::WideCharToMultiByte(CP_UTF8, 0, wide.data(), wideSize, nullptr, 0, nullptr, nullptr)), '\0');
+        ::WideCharToMultiByte(CP_UTF8, 0, wide.data(), wideSize, utf8.data(), static_cast<int>(utf8.size()), nullptr, nullptr);
+        return utf8;
+    }
+
+    std::string ToUtf8(const char* text) { return text ? ToUtf8(std::string_view(text)) : std::string{}; }
+
+    // Finds a plugin by the UTF-8 name used in JSON.
+    const RE::TESFile* FindPlugin(std::string_view name)
+    {
+        auto* data = RE::TESDataHandler::GetSingleton();
+        if (!data) return nullptr;
+        if (const auto* file = data->LookupModByName(name)) return file;
+        const std::string wanted(name);
+        for (const auto* file : data->files) {
+            if (file && _stricmp(ToUtf8(file->GetFilename()).c_str(), wanted.c_str()) == 0) return file;
+        }
+        return nullptr;
+    }
+
     std::string JsonEscape(std::string_view value)
     {
         std::string escaped;
@@ -178,7 +210,13 @@ namespace
             case '\n': escaped += "\\n"; break;
             case '\r': escaped += "\\r"; break;
             case '\t': escaped += "\\t"; break;
-            default: escaped += character; break;
+            default:
+                if (static_cast<unsigned char>(character) < 0x20) {
+                    escaped += "\\u" + HexIndex(static_cast<unsigned char>(character), 4);
+                } else {
+                    escaped += character;
+                }
+                break;
             }
         }
         return escaped;
@@ -569,12 +607,12 @@ namespace
     PluginInfo DescribePlugin(const RE::TESFile& file)
     {
         PluginInfo plugin;
-        plugin.name = file.GetFilename();
+        plugin.name = ToUtf8(file.GetFilename());
         if (file.IsLight()) {
             plugin.type = "ESL";
             plugin.loadOrder = "FE:" + HexIndex(file.GetSmallFileCompileIndex(), 3);
         } else {
-            const auto extension = std::filesystem::path(plugin.name).extension().string();
+            const auto extension = plugin.name.size() >= 4 ? plugin.name.substr(plugin.name.size() - 4) : std::string{};
             plugin.type = _stricmp(extension.c_str(), ".esm") == 0 ? "ESM" : "ESP";
             plugin.loadOrder = HexIndex(file.GetCompileIndex(), 2);
         }
@@ -638,7 +676,7 @@ namespace
     nlohmann::json ArmorJson(const RE::TESObjectARMO& armor)
     {
         return {
-            { "name", armor.GetName() },
+            { "name", ToUtf8(armor.GetName()) },
             { "formId", HexIndex(armor.GetFormID(), 8) },
             { "slot", GetPrimarySlot(armor) },
             { "type", GetArmorType(armor) },
@@ -678,7 +716,7 @@ namespace
         const auto* file = index == 0xFE
             ? data->LookupLoadedLightModByIndex(static_cast<std::uint16_t>((id >> 12) & 0xFFF))
             : data->LookupLoadedModByIndex(index);
-        return file ? std::string(file->GetFilename()) : std::string{};
+        return file ? ToUtf8(file->GetFilename()) : std::string{};
     }
 
     std::optional<PortableId> ReadPortableId(const nlohmann::json& source, const char* pluginKey, const char* localKey, const char* formKey)
@@ -694,7 +732,7 @@ namespace
         const auto* form = RE::TESForm::LookupByID(*id);
         const auto* definingFile = form ? form->GetFile(0) : nullptr;
         // A saved plugin name that disagrees with the current form means the load order changed: trust the name.
-        if (plugin.empty() || (definingFile && _stricmp(definingFile->GetFilename().data(), plugin.c_str()) == 0)) {
+        if (plugin.empty() || (definingFile && _stricmp(ToUtf8(definingFile->GetFilename()).c_str(), plugin.c_str()) == 0)) {
             plugin = PluginOwningId(*id);
         }
         if (plugin.empty()) return std::nullopt;
@@ -705,9 +743,9 @@ namespace
     RE::FormID ResolvePortableId(const PortableId& id)
     {
         auto* data = RE::TESDataHandler::GetSingleton();
-        const auto* file = data ? data->LookupModByName(id.plugin) : nullptr;
+        const auto* file = FindPlugin(id.plugin);
         if (!file || file->compileIndex == 0xFF || (file->compileIndex == 0xFE && id.localId > 0xFFF)) return 0;
-        return data->LookupFormID(id.localId, id.plugin);
+        return data->LookupFormID(id.localId, file->GetFilename());
     }
 
     // The UI needs a unique key for unresolved entries. It is deliberately not valid hex, so it never matches a form.
@@ -975,14 +1013,14 @@ namespace
         const auto* base = actor.GetActorBase();
         const auto* race = actor.GetRace();
         auto* owner = actor.AsActorValueOwner();
-        const auto name = actor.GetDisplayFullName();
+        const auto name = ToUtf8(actor.GetDisplayFullName());
         nlohmann::json npc = {
             { "formId", HexIndex(actor.GetFormID(), 8) },
             { "baseId", base ? HexIndex(base->GetFormID(), 8) : "" },
-            { "name", name && name[0] ? name : "Unnamed NPC" },
+            { "name", name.empty() ? "Unnamed NPC" : name },
             { "title", "Nearby NPC" },
             { "distance", std::round(distanceMeters * 10.0F) / 10.0F },
-            { "race", race ? race->GetFullName() : "Unknown" },
+            { "race", race ? ToUtf8(race->GetFullName()) : "Unknown" },
             { "gender", base && static_cast<std::underlying_type_t<RE::SEX>>(base->GetSex()) == 1 ? "Female" : "Male" },
             { "level", actor.GetLevel() },
             { "className", "NPC" },
@@ -1141,14 +1179,14 @@ namespace
             return npc.value("formId", "") == HexIndex(request->formId, 8);
         });
         if (!exists) {
-            const auto* name = actor->GetDisplayFullName();
+            const auto name = ToUtf8(actor->GetDisplayFullName());
             auto npc = NormalizeNpcIdentity({
                 { "formId", HexIndex(request->formId, 8) },
                 { "baseId", HexIndex(actor->GetActorBase()->GetFormID(), 8) }
             });
             if (!npc) return;
             // The file is shared by every save, so the player's entry is not named after one character.
-            (*npc)["name"] = actor->IsPlayerRef() ? "Player" : name && name[0] ? name : "Unnamed NPC";
+            (*npc)["name"] = actor->IsPlayerRef() ? "Player" : name.empty() ? "Unnamed NPC" : name;
             (*npc)["enabled"] = true;
             for (const auto context : { "world", "town", "cities", "dungeons", "combat" }) {
                 (*npc)[context] = { { "outfit", "" }, { "variant", "" } };
@@ -1342,16 +1380,15 @@ namespace
     {
         std::vector<ArmorInfo> items;
         auto* dataHandler = RE::TESDataHandler::GetSingleton();
-        if (!dataHandler) return items;
+        const auto* plugin = FindPlugin(pluginName);
+        if (!dataHandler || !plugin) return items;
 
         for (const auto* armor : dataHandler->GetFormArray<RE::TESObjectARMO>()) {
             if (!IsCatalogArmor(armor)) continue;
-            const auto* source = armor->GetFile(0);
-            if (!source || _stricmp(source->GetFilename().data(), pluginName.data()) != 0) continue;
+            if (armor->GetFile(0) != plugin) continue;
 
-            const std::string name = armor->GetName();
             items.push_back({
-                name,
+                ToUtf8(armor->GetName()),
                 std::string(pluginName),
                 HexIndex(armor->GetFormID(), 8),
                 GetPrimarySlot(*armor),
@@ -1406,7 +1443,7 @@ namespace
         for (const auto* armor : dataHandler->GetFormArray<RE::TESObjectARMO>()) {
             if (!IsCatalogArmor(armor)) continue;
             const auto* source = armor->GetFile(0);
-            const auto match = pluginIndexes.find(std::string(source->GetFilename()));
+            const auto match = pluginIndexes.find(ToUtf8(source->GetFilename()));
             if (match != pluginIndexes.end()) ++plugins[match->second].armorCount;
         }
         std::ranges::reverse(plugins);

@@ -152,6 +152,8 @@ export function App() {
       delete next[selectedOutfit];
       return next;
     });
+    // Drop the items too, or a new outfit with the same name would get them back.
+    setVariantItems((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(variantKey(selectedOutfit, "")))));
     send("outfit:remove", { name: selectedOutfit });
     setSelectedOutfit("");
     setSelectedVariant("");
@@ -174,6 +176,11 @@ export function App() {
       ...current,
       [selectedOutfit]: (current[selectedOutfit] ?? []).filter((variant) => variant !== selectedVariant)
     }));
+    setVariantItems((current) => {
+      const next = { ...current };
+      delete next[variantKey(selectedOutfit, selectedVariant)];
+      return next;
+    });
     send("variant:remove", { outfit: selectedOutfit, name: selectedVariant });
     setSelectedVariant("Default");
   };
