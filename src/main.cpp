@@ -827,6 +827,31 @@ namespace
         return stored;
     }
 
+    bool HasOutfitVariant(const nlohmann::json& outfits, std::string_view outfitName, std::string_view variantName)
+    {
+        for (const auto& outfit : outfits) {
+            if (outfit.value("name", "") != outfitName) continue;
+            for (const auto& variant : outfit["variants"]) {
+                if (variant.value("name", "") == variantName) return true;
+            }
+        }
+        return false;
+    }
+
+    // Clears assignments to outfits or variants that no longer exist, so that a later one with the same name is not
+    // assigned by surprise.
+    void ClearDanglingAssignments(nlohmann::json& data)
+    {
+        for (auto& npc : data["managedNpcs"]) {
+            for (const auto context : { "world", "town", "cities", "dungeons", "combat" }) {
+                auto& assignment = npc[context];
+                if (!HasOutfitVariant(data["outfits"], JsonString(assignment, "outfit"), JsonString(assignment, "variant"))) {
+                    assignment = { { "outfit", "" }, { "variant", "" } };
+                }
+            }
+        }
+    }
+
     nlohmann::json ValidateOutfits(const nlohmann::json& input)
     {
         nlohmann::json output = {
@@ -885,6 +910,7 @@ namespace
             if (outfit["variants"].empty()) outfit["variants"].push_back({ { "name", "Default" }, { "items", nlohmann::json::array() } });
             output["outfits"].push_back(std::move(outfit));
         }
+        ClearDanglingAssignments(output);
         return output;
     }
 
@@ -1219,17 +1245,6 @@ namespace
         SendOutfits(request->view);
     }
 
-    bool HasOutfitVariant(std::string_view outfitName, std::string_view variantName)
-    {
-        for (const auto& outfit : g_outfits["outfits"]) {
-            if (outfit.value("name", "") != outfitName) continue;
-            for (const auto& variant : outfit["variants"]) {
-                if (variant.value("name", "") == variantName) return true;
-            }
-        }
-        return false;
-    }
-
     void ProcessUpdateNpcRequest(void* user)
     {
         std::unique_ptr<NpcUpdateRequest> request(static_cast<NpcUpdateRequest*>(user));
@@ -1238,7 +1253,7 @@ namespace
             if (npc.value("formId", "") != formId) continue;
             if (request->hasEnabled) npc["enabled"] = request->enabled;
             const bool clears = request->outfit.empty() && request->variant.empty();
-            if (request->hasAssignment && (clears || HasOutfitVariant(request->outfit, request->variant))) {
+            if (request->hasAssignment && (clears || HasOutfitVariant(g_outfits["outfits"], request->outfit, request->variant))) {
                 npc[request->context] = { { "outfit", request->outfit }, { "variant", request->variant } };
             }
             SaveOutfits();
