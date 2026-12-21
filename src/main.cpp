@@ -490,6 +490,8 @@ namespace
             PHANTASM_API::Framing::Figure, &view);
         if (result != PHANTASM_API::Result::Ok) return false;
         g_previewView = view;
+        // The outfit on the preview actor is a try-on: Phantasm need not keep each one in memory as their last look.
+        g_phantasm->SetHint(view, "keepLook", "off");
         g_phantasm->SetHint(view, "pose", "classic");
         g_phantasm->SetHint(view, "lighting", "studio");
         g_phantasm->SetHint(view, "floor", "off");
@@ -513,9 +515,9 @@ namespace
         }
         OutfitRuntime::SetPreviewOutfit(actor->GetFormID(), g_previewEquipment);
         OutfitRuntime::RefreshActor(actor->GetFormID());
-        g_phantasm->CloseView(g_previewView);
-        g_previewView = 0;
-        OpenWardrobePreview(actor);
+        // The view stays open, with its picture and camera. Models that are already loaded are swapped by now, so show
+        // them at once; the page sends preview:refresh later for those that were still loading.
+        g_phantasm->Refresh(g_previewView);
     }
 
     void ProcessPreviewOpen()
@@ -589,9 +591,17 @@ namespace
         });
     }
 
+    void OnPreviewRefresh(MAGELIGHT_API::ViewId, const char*, void*)
+    {
+        PostToGame([] {
+            if (g_phantasm && g_previewView) g_phantasm->Refresh(g_previewView);
+        });
+    }
+
     void OnPreviewSetItems(MAGELIGHT_API::ViewId, const char* argument, void*)
     {
         PostToGame([items = ReadPreviewItems(argument)] {
+            if (g_previewView && items == g_previewEquipment) return;
             g_previewEquipment = items;
             ApplyPreviewEquipment();
         });
@@ -1531,6 +1541,7 @@ namespace
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "preview:open", &OnPreviewOpen, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "preview:close", &OnPreviewClose, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "preview:orbit", &OnPreviewOrbit, nullptr);
+        g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "preview:refresh", &OnPreviewRefresh, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "preview:set-items", &OnPreviewSetItems, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "wardrobe:close", &OnWardrobeClose, nullptr);
         g_magelight.onClose(g_wardrobeView, &OnWardrobeHidden);

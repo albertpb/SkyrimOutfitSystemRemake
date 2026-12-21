@@ -98,7 +98,14 @@ export function App() {
   useEffect(() => setHoveredItem(null), [selectedOutfit, selectedVariant, selectedPlugin]);
 
   useEffect(() => {
-    send("preview:set-items", { items: previewFormIds });
+    // The short delay merges leaving one item and entering the next into a single change. The picture updates with
+    // it; the later refreshes only matter for models that the game still had to load.
+    const timers = [
+      window.setTimeout(() => send("preview:set-items", { items: previewFormIds }), 20),
+      window.setTimeout(() => send("preview:refresh"), 250),
+      window.setTimeout(() => send("preview:refresh"), 1000)
+    ];
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
   }, [send, previewItemFormIds]);
 
   useEffect(() => {
