@@ -14,6 +14,9 @@ export interface ArmorInfo {
   name: string;
   plugin: string;
   formId: string;
+  localId?: string;
+  /** false while the plugin that provides the item is not loaded. */
+  available?: boolean;
   slot: string;
   type: string;
   weight: number;
@@ -63,9 +66,9 @@ export function WardrobesPanel({ plugins, items, outfits, variants, selectedOutf
           <p className="mb-6 text-[1.26rem] italic text-parchment/75">Double-click a plugin item to add it to this variant.</p>
           <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-2">
             {variantItems.length ? variantItems.map((item) => (
-              <article className="item-card flex items-center gap-4" key={item.formId}>
+              <article className={`item-card flex items-center gap-4 ${item.available === false ? "opacity-50" : ""}`} key={item.formId}>
                 <div className="item-thumbnail"><PackageOpen size={28} /></div>
-                <div className="min-w-0 flex-1"><h3 className="truncate text-[1.44rem]">{item.name}</h3><p className="text-[1.14rem] text-parchment/65">{item.slot}</p></div>
+                <div className="min-w-0 flex-1"><h3 className="truncate text-[1.44rem]">{item.name}</h3><p className="text-[1.14rem] text-parchment/65">{item.available === false ? `Unavailable · ${item.plugin}` : item.slot}</p></div>
                 <button className="icon-button" onClick={() => onItemRemove(item.formId)} aria-label={`Remove ${item.name}`}><X size={20} /></button>
               </article>
             )) : <p className="empty-state">No items in this variant.</p>}

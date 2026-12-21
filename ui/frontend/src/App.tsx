@@ -94,12 +94,13 @@ export function App() {
   const variantKey = (outfit: string, variant: string) => `${outfit}\u0000${variant}`;
   const selectedItems = selectedOutfit && selectedVariant ? variantItems[variantKey(selectedOutfit, selectedVariant)] ?? [] : [];
   const previewItems = hoverPreview && hoveredItem && !selectedItems.some((item) => item.formId === hoveredItem.formId) ? [...selectedItems, hoveredItem] : selectedItems;
-  const previewItemFormIds = previewItems.map((item) => item.formId).join(",");
+  const previewFormIds = previewItems.filter((item) => item.available !== false).map((item) => item.formId);
+  const previewItemFormIds = previewFormIds.join(",");
 
   useEffect(() => setHoveredItem(null), [selectedOutfit, selectedVariant, selectedPlugin]);
 
   useEffect(() => {
-    send("preview:set-items", { items: previewItems.map((item) => item.formId) });
+    send("preview:set-items", { items: previewFormIds });
   }, [send, previewItemFormIds]);
 
   useEffect(() => {

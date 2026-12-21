@@ -8,6 +8,9 @@ import { SkyrimSelect, type SkyrimSelectOption } from "./SkyrimSelect";
 export interface ManagedNpc {
   formId: string;
   baseId: string;
+  plugin?: string;
+  /** false while the plugin that provides the NPC is not loaded. */
+  available?: boolean;
   name: string;
   enabled: boolean;
   world: { outfit: string; variant: string };
@@ -81,7 +84,7 @@ export function ManagedNpcsPanel({ npcs, nearbyNpcs, outfits }: { npcs: ManagedN
             const nearby = nearbyNpcs.find((candidate) => candidate.formId === npc.formId);
             return <button className={`npc-list-item ${npc.formId === selectedNpc?.formId ? "selected" : ""}`} key={npc.formId} onClick={() => setSelectedId(npc.formId)}>
               <span className="npc-portrait npc-portrait-compact"><Users size={22} /></span>
-              <span className="min-w-0 flex-1 text-left"><strong className="block truncate">{npc.name}</strong><small className="block truncate">{nearby ? `${nearby.distance.toFixed(1)} m away` : "Managed NPC"}</small></span>
+              <span className="min-w-0 flex-1 text-left"><strong className="block truncate">{npc.name}</strong><small className="block truncate">{nearby ? `${nearby.distance.toFixed(1)} m away` : npc.available === false ? `Unavailable · ${npc.plugin}` : "Managed NPC"}</small></span>
               <span className="npc-remove-button" role="button" aria-label={`Remove ${npc.name}`} title={`Remove ${npc.name}`} onClick={(event) => { event.stopPropagation(); setPendingRemoval(npc); }}><Trash2 size={18} /></span>
             </button>;
           }) : <p className="empty-state">No managed NPCs found.</p>}

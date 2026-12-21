@@ -27,6 +27,7 @@
 #include <fstream>
 #include <iomanip>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -53,6 +54,11 @@ namespace
         { "managedNpcs", nlohmann::json::array() }
     };
     std::uint32_t g_npcPortraitGeneration = 0;
+    // Set when the existing file could not be backed up, so that it is never overwritten.
+    bool g_outfitSavingDisabled = false;
+
+    // Version 1 stored runtime form IDs, which change with the load order. Version 2 stores plugin + local ID.
+    constexpr int kOutfitFormatVersion = 2;
 
     constexpr std::string_view kPluginFile = "SkyrimOutfitSystemRemake.esp";
     constexpr RE::FormID kPreviewActorLocalId = 0x00000D62;
@@ -109,6 +115,12 @@ namespace
         RE::FormID formId;
     };
 
+    struct RemoveNpcRequest
+    {
+        MAGELIGHT_API::ViewId view;
+        std::string formId;
+    };
+
     struct NpcPreviewRequest
     {
         MAGELIGHT_API::ViewId view;
@@ -118,7 +130,7 @@ namespace
     struct NpcUpdateRequest
     {
         MAGELIGHT_API::ViewId view;
-        RE::FormID formId;
+        std::string formId;
         bool hasEnabled{ false };
         bool enabled{ true };
         bool hasAssignment{ false };
@@ -589,12 +601,154 @@ namespace
     {
         return {
             { "name", armor.GetName() },
-            { "plugin", armor.GetFile(0)->GetFilename() },
             { "formId", HexIndex(armor.GetFormID(), 8) },
             { "slot", GetPrimarySlot(armor) },
             { "type", GetArmorType(armor) },
             { "weight", armor.GetWeight() }
         };
+    }
+
+    std::optional<RE::FormID> ParseFormId(std::string_view text)
+    {
+        RE::FormID id = 0;
+        const auto parsed = std::from_chars(text.data(), text.data() + text.size(), id, 16);
+        if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size()) return std::nullopt;
+        return id;
+    }
+
+    std::string JsonString(const nlohmann::json& object, const char* key)
+    {
+        const auto match = object.find(key);
+        return match != object.end() && match->is_string() ? match->get<std::string>() : std::string{};
+    }
+
+    // Identifies a form independently of the load order.
+    struct PortableId
+    {
+        std::string plugin;
+        RE::FormID localId{ 0 };
+    };
+
+    bool IsGeneratedId(RE::FormID id) { return id >= 0xFF000000; }
+
+    // The plugin whose load-order slot the ID uses. For injected records this is not the plugin that defines the form.
+    std::string PluginOwningId(RE::FormID id)
+    {
+        auto* data = RE::TESDataHandler::GetSingleton();
+        if (!data || IsGeneratedId(id)) return {};
+        const auto index = static_cast<std::uint8_t>(id >> 24);
+        const auto* file = index == 0xFE
+            ? data->LookupLoadedLightModByIndex(static_cast<std::uint16_t>((id >> 12) & 0xFFF))
+            : data->LookupLoadedModByIndex(index);
+        return file ? std::string(file->GetFilename()) : std::string{};
+    }
+
+    std::optional<PortableId> ReadPortableId(const nlohmann::json& source, const char* pluginKey, const char* localKey, const char* formKey)
+    {
+        auto plugin = JsonString(source, pluginKey);
+        if (const auto localId = ParseFormId(JsonString(source, localKey)); localId && !plugin.empty()) {
+            return PortableId{ std::move(plugin), *localId & 0xFFFFFF };
+        }
+
+        // Runtime ID: sent by the UI for a newly added item, or read from a version 1 file.
+        const auto id = ParseFormId(JsonString(source, formKey));
+        if (!id || IsGeneratedId(*id)) return std::nullopt;
+        const auto* form = RE::TESForm::LookupByID(*id);
+        const auto* definingFile = form ? form->GetFile(0) : nullptr;
+        // A saved plugin name that disagrees with the current form means the load order changed: trust the name.
+        if (plugin.empty() || (definingFile && _stricmp(definingFile->GetFilename().data(), plugin.c_str()) == 0)) {
+            plugin = PluginOwningId(*id);
+        }
+        if (plugin.empty()) return std::nullopt;
+        return PortableId{ std::move(plugin), (*id >> 24) == 0xFE ? *id & 0xFFF : *id & 0xFFFFFF };
+    }
+
+    // Returns 0 while the plugin is not loaded. A non-zero ID does not imply that the form itself is loaded.
+    RE::FormID ResolvePortableId(const PortableId& id)
+    {
+        auto* data = RE::TESDataHandler::GetSingleton();
+        const auto* file = data ? data->LookupModByName(id.plugin) : nullptr;
+        if (!file || file->compileIndex == 0xFF || (file->compileIndex == 0xFE && id.localId > 0xFFF)) return 0;
+        return data->LookupFormID(id.localId, id.plugin);
+    }
+
+    // The UI needs a unique key for unresolved entries. It is deliberately not valid hex, so it never matches a form.
+    std::string RuntimeKey(const PortableId& id, RE::FormID resolved)
+    {
+        return resolved ? HexIndex(resolved, 8) : "missing:" + id.plugin + "|" + HexIndex(id.localId, 3);
+    }
+
+    std::optional<nlohmann::json> NormalizeItem(const nlohmann::json& source)
+    {
+        const auto id = ReadPortableId(source, "plugin", "localId", "formId");
+        if (!id) return std::nullopt;
+        const auto resolved = ResolvePortableId(*id);
+        const auto* armor = resolved ? RE::TESForm::LookupByID<RE::TESObjectARMO>(resolved) : nullptr;
+        const bool available = IsCatalogArmor(armor);
+        nlohmann::json item;
+        if (available) {
+            item = ArmorJson(*armor);
+        } else {
+            const auto weight = source.find("weight");
+            item = {
+                { "name", JsonString(source, "name") },
+                { "formId", RuntimeKey(*id, 0) },
+                { "slot", JsonString(source, "slot") },
+                { "type", JsonString(source, "type") },
+                { "weight", weight != source.end() && weight->is_number() ? weight->get<float>() : 0.0F }
+            };
+        }
+        item["plugin"] = id->plugin;
+        item["localId"] = HexIndex(id->localId, 3);
+        item["available"] = available;
+        return item;
+    }
+
+    std::optional<nlohmann::json> NormalizeNpcIdentity(const nlohmann::json& source)
+    {
+        nlohmann::json npc = { { "available", true } };
+        if (const auto id = ReadPortableId(source, "plugin", "localId", "formId")) {
+            // Placed references may not be loaded yet, so only the plugin is required here.
+            const auto resolved = ResolvePortableId(*id);
+            npc["plugin"] = id->plugin;
+            npc["localId"] = HexIndex(id->localId, 3);
+            npc["formId"] = RuntimeKey(*id, resolved);
+            npc["available"] = resolved != 0;
+        } else if (const auto runtimeId = ParseFormId(JsonString(source, "formId"))) {
+            // Generated references (FFxxxxxx) belong to no plugin; keep the runtime ID as is.
+            npc["formId"] = HexIndex(*runtimeId, 8);
+        } else {
+            return std::nullopt;
+        }
+        npc["baseId"] = JsonString(source, "baseId");
+        if (const auto base = ReadPortableId(source, "basePlugin", "baseLocalId", "baseId")) {
+            const auto resolved = ResolvePortableId(*base);
+            npc["basePlugin"] = base->plugin;
+            npc["baseLocalId"] = HexIndex(base->localId, 3);
+            npc["baseId"] = resolved ? HexIndex(resolved, 8) : "";
+        }
+        return npc;
+    }
+
+    // Runtime IDs are only meaningful for this session, so they are left out of the file.
+    nlohmann::json StoredOutfits()
+    {
+        auto stored = g_outfits;
+        stored["version"] = kOutfitFormatVersion;
+        for (auto& outfit : stored["outfits"]) {
+            for (auto& variant : outfit["variants"]) {
+                for (auto& item : variant["items"]) {
+                    item.erase("formId");
+                    item.erase("available");
+                }
+            }
+        }
+        for (auto& npc : stored["managedNpcs"]) {
+            npc.erase("available");
+            if (npc.contains("localId")) npc.erase("formId");
+            if (npc.contains("baseLocalId")) npc.erase("baseId");
+        }
+        return stored;
     }
 
     nlohmann::json ValidateOutfits(const nlohmann::json& input)
@@ -609,18 +763,13 @@ namespace
         std::unordered_set<std::string> npcIds;
         const auto managedNpcs = input.value("managedNpcs", nlohmann::json::array());
         if (managedNpcs.is_array()) for (const auto& sourceNpc : managedNpcs) {
-            if (!sourceNpc.is_object() || !sourceNpc.value("formId", nlohmann::json{}).is_string()) continue;
-            const auto formId = sourceNpc["formId"].get<std::string>();
-            RE::FormID parsedId{};
-            const auto parsed = std::from_chars(formId.data(), formId.data() + formId.size(), parsedId, 16);
-            if (parsed.ec != std::errc{} || parsed.ptr != formId.data() + formId.size() || !npcIds.insert(formId).second || output["managedNpcs"].size() >= 500) continue;
+            if (!sourceNpc.is_object()) continue;
+            auto identity = NormalizeNpcIdentity(sourceNpc);
+            if (!identity || !npcIds.insert(JsonString(*identity, "formId")).second || output["managedNpcs"].size() >= 500) continue;
             const bool enabled = !sourceNpc.contains("enabled") || !sourceNpc["enabled"].is_boolean() || sourceNpc["enabled"].get<bool>();
-            nlohmann::json npc = {
-                { "formId", formId },
-                { "baseId", sourceNpc.value("baseId", "") },
-                { "name", sourceNpc.value("name", "Unnamed NPC") },
-                { "enabled", enabled }
-            };
+            auto npc = std::move(*identity);
+            npc["name"] = sourceNpc.value("name", "Unnamed NPC");
+            npc["enabled"] = enabled;
             for (const auto context : { "world", "town", "cities", "dungeons", "combat" }) {
                 nlohmann::json assignment = { { "outfit", "" }, { "variant", "" } };
                 if (sourceNpc.contains(context) && sourceNpc[context].is_object()) {
@@ -646,16 +795,12 @@ namespace
                 const auto variantName = sourceVariant["name"].get<std::string>();
                 if (!IsWardrobeName(variantName) || !variantNames.insert(variantName).second || outfit["variants"].size() >= 50) continue;
                 nlohmann::json variant = { { "name", variantName }, { "items", nlohmann::json::array() } };
-                std::unordered_set<RE::FormID> itemIds;
+                std::unordered_set<std::string> itemIds;
                 const auto items = sourceVariant.value("items", nlohmann::json::array());
                 if (items.is_array()) for (const auto& sourceItem : items) {
-                    if (!sourceItem.is_object() || !sourceItem.value("formId", nlohmann::json{}).is_string()) continue;
-                    const auto text = sourceItem["formId"].get<std::string>();
-                    RE::FormID formId{};
-                    const auto parsed = std::from_chars(text.data(), text.data() + text.size(), formId, 16);
-                    auto* armor = parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size()
-                        ? RE::TESForm::LookupByID<RE::TESObjectARMO>(formId) : nullptr;
-                    if (armor && IsCatalogArmor(armor) && itemIds.insert(formId).second) variant["items"].push_back(ArmorJson(*armor));
+                    if (!sourceItem.is_object()) continue;
+                    auto item = NormalizeItem(sourceItem);
+                    if (item && itemIds.insert(JsonString(*item, "formId")).second) variant["items"].push_back(std::move(*item));
                 }
                 outfit["variants"].push_back(std::move(variant));
             }
@@ -665,25 +810,48 @@ namespace
         return output;
     }
 
-    void SaveOutfits()
+    bool SaveOutfits()
     {
+        if (g_outfitSavingDisabled) {
+            SKSE::log::error("Outfits were not saved: the existing file could not be backed up");
+            return false;
+        }
         const auto file = OutfitFile();
         std::error_code error;
         std::filesystem::create_directories(file.parent_path(), error);
         if (error) {
             SKSE::log::error("Could not create outfit directory: {}", error.message());
-            return;
+            return false;
         }
         const auto temporary = file.string() + ".tmp";
         std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
         if (!stream) {
             SKSE::log::error("Could not write outfit JSON");
-            return;
+            return false;
         }
-        stream << g_outfits.dump(2) << '\n';
+        stream << StoredOutfits().dump(2) << '\n';
         stream.close();
+        if (!stream) {
+            SKSE::log::error("Could not finish writing outfit JSON; the previous file was kept");
+            return false;
+        }
         std::filesystem::copy_file(temporary, file, std::filesystem::copy_options::overwrite_existing, error);
+        if (error) {
+            SKSE::log::error("Could not replace outfit JSON: {}", error.message());
+            return false;
+        }
         std::filesystem::remove(temporary, error);
+        return true;
+    }
+
+    // Never replaces an earlier backup unless asked to. On failure, saving stays off for this session.
+    void BackupOutfits(const char* name, std::filesystem::copy_options options)
+    {
+        std::error_code error;
+        std::filesystem::copy_file(OutfitFile(), OutfitFile().parent_path() / name, options, error);
+        if (!error) return;
+        g_outfitSavingDisabled = true;
+        SKSE::log::error("Could not back up outfits.json as {}: {}", name, error.message());
     }
 
     void MigrateManagedNpcs()
@@ -696,7 +864,7 @@ namespace
                 auto combined = g_outfits;
                 combined["managedNpcs"] = parsed;
                 g_outfits = ValidateOutfits(combined);
-                SaveOutfits();
+                if (!SaveOutfits()) return;
                 stream.close();
                 std::error_code error;
                 std::filesystem::remove(ManagedNpcsFile(), error);
@@ -712,10 +880,16 @@ namespace
         std::ifstream stream(OutfitFile(), std::ios::binary);
         if (!stream) return;
         try {
-            g_outfits = ValidateOutfits(nlohmann::json::parse(stream));
+            const auto parsed = nlohmann::json::parse(stream);
+            stream.close();
+            const bool migrate = parsed.value("version", 1) < kOutfitFormatVersion;
+            if (migrate) BackupOutfits("outfits.v1.backup.json", std::filesystem::copy_options::skip_existing);
+            g_outfits = ValidateOutfits(parsed);
             SKSE::log::info("Loaded {} outfit(s) from JSON", g_outfits["outfits"].size());
+            if (migrate && SaveOutfits()) SKSE::log::info("Migrated outfits.json to version {}", kOutfitFormatVersion);
         } catch (const nlohmann::json::exception& error) {
             SKSE::log::warn("Ignoring invalid outfit JSON: {}", error.what());
+            BackupOutfits("outfits.invalid.json", std::filesystem::copy_options::overwrite_existing);
         }
     }
 
@@ -920,17 +1094,17 @@ namespace
         });
         if (!exists) {
             const auto* name = actor->GetDisplayFullName();
-            managedNpcs.push_back({
+            auto npc = NormalizeNpcIdentity({
                 { "formId", HexIndex(request->formId, 8) },
-                { "baseId", HexIndex(actor->GetActorBase()->GetFormID(), 8) },
-                { "name", name && name[0] ? name : "Unnamed NPC" },
-                { "enabled", true },
-                { "world", { { "outfit", "" }, { "variant", "" } } },
-                { "town", { { "outfit", "" }, { "variant", "" } } },
-                { "cities", { { "outfit", "" }, { "variant", "" } } },
-                { "dungeons", { { "outfit", "" }, { "variant", "" } } },
-                { "combat", { { "outfit", "" }, { "variant", "" } } }
+                { "baseId", HexIndex(actor->GetActorBase()->GetFormID(), 8) }
             });
+            if (!npc) return;
+            (*npc)["name"] = name && name[0] ? name : "Unnamed NPC";
+            (*npc)["enabled"] = true;
+            for (const auto context : { "world", "town", "cities", "dungeons", "combat" }) {
+                (*npc)[context] = { { "outfit", "" }, { "variant", "" } };
+            }
+            managedNpcs.push_back(std::move(*npc));
             SaveOutfits();
             SendOutfits(request->view);
             OutfitRuntime::Configure(g_outfits);
@@ -941,9 +1115,9 @@ namespace
 
     void ProcessRemoveNpcRequest(void* user)
     {
-        std::unique_ptr<AddNpcRequest> request(static_cast<AddNpcRequest*>(user));
+        std::unique_ptr<RemoveNpcRequest> request(static_cast<RemoveNpcRequest*>(user));
         auto& managedNpcs = g_outfits["managedNpcs"];
-        const auto formId = HexIndex(request->formId, 8);
+        const auto& formId = request->formId;
         for (auto iterator = managedNpcs.begin(); iterator != managedNpcs.end(); ++iterator) {
             if (iterator->value("formId", "") != formId) continue;
             const auto name = iterator->value("name", "Unnamed NPC");
@@ -972,7 +1146,7 @@ namespace
     void ProcessUpdateNpcRequest(void* user)
     {
         std::unique_ptr<NpcUpdateRequest> request(static_cast<NpcUpdateRequest*>(user));
-        const auto formId = HexIndex(request->formId, 8);
+        const auto& formId = request->formId;
         for (auto& npc : g_outfits["managedNpcs"]) {
             if (npc.value("formId", "") != formId) continue;
             if (request->hasEnabled) npc["enabled"] = request->enabled;
@@ -1067,12 +1241,13 @@ namespace
 
     void OnNpcRemoved(MAGELIGHT_API::ViewId view, const char* argument, void*)
     {
-        RE::FormID formId = 0;
-        if (!ReadRequestedFormId(argument, formId)) {
+        const auto parsed = nlohmann::json::parse(argument ? argument : "", nullptr, false);
+        const auto formId = parsed.is_object() ? JsonString(parsed, "formId") : std::string{};
+        if (formId.empty()) {
             SKSE::log::warn("Ignoring invalid NPC remove request");
             return;
         }
-        auto* request = new AddNpcRequest{ view, formId };
+        auto* request = new RemoveNpcRequest{ view, formId };
         if (g_magelight.v4()->PostGameTask(&ProcessRemoveNpcRequest, request) != MAGELIGHT_API::Result::Ok) {
             delete request;
             SKSE::log::error("Could not schedule NPC remove request");
@@ -1081,9 +1256,9 @@ namespace
 
     void OnNpcUpdated(MAGELIGHT_API::ViewId view, const char* argument, void*)
     {
-        RE::FormID formId = 0;
         const auto parsed = nlohmann::json::parse(argument ? argument : "", nullptr, false);
-        if (!ReadRequestedFormId(argument, formId) || parsed.is_discarded() || !parsed.is_object()) {
+        const auto formId = parsed.is_object() ? JsonString(parsed, "formId") : std::string{};
+        if (formId.empty()) {
             SKSE::log::warn("Ignoring invalid NPC update request");
             return;
         }
