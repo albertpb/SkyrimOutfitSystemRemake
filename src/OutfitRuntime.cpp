@@ -5,7 +5,9 @@
 #include <nlohmann/json.hpp>
 #include <xbyak/xbyak.h>
 
+#include <bit>
 #include <charconv>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
@@ -13,6 +15,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace RE { class ActorWeightModel; }
@@ -26,6 +29,7 @@ namespace
     };
 
     std::shared_mutex g_assignmentLock;
+    bool g_enabled = true;
     std::unordered_map<RE::FormID, ActorAssignment> g_assignments;
     std::unordered_set<RE::FormID> g_refreshIds;
     std::unordered_map<RE::FormID, std::vector<RE::TESObjectARMO*>> g_previewOutfits;
@@ -60,12 +64,20 @@ namespace
         return false;
     }
 
+    // Beast forms (werewolf, vampire lord) replace the race and have no armor models to show an outfit with.
+    bool CanWearOutfit(RE::Actor& actor)
+    {
+        const auto* race = actor.GetRace();
+        return race && race->data.flags.any(RE::RACE_DATA::Flag::kPlayable, RE::RACE_DATA::Flag::kFaceGenHead);
+    }
+
     std::vector<RE::TESObjectARMO*> ResolveVisualArmor(RE::Actor& actor)
     {
         std::shared_lock lock(g_assignmentLock);
         if (const auto preview = g_previewOutfits.find(actor.GetFormID()); preview != g_previewOutfits.end()) return preview->second;
+        if (!g_enabled) return {};
         const auto found = g_assignments.find(actor.GetFormID());
-        if (found == g_assignments.end() || !found->second.enabled) return {};
+        if (found == g_assignments.end() || !found->second.enabled || !CanWearOutfit(actor)) return {};
         const auto& contexts = found->second.contexts;
         const auto assigned = [&](std::string_view context) -> const std::vector<RE::TESObjectARMO*>* {
             const auto match = contexts.find(std::string(context));
@@ -117,6 +129,163 @@ namespace
         for (const auto* armor : ResolveVisualArmor(*actor)) {
             if (armor) ApplyArmorAddon(armor, base->race, model, base->IsFemale());
         }
+    }
+
+    std::vector<RE::TESObjectARMO*> WornArmor(RE::Actor& actor)
+    {
+        std::vector<RE::TESObjectARMO*> worn;
+        const auto* changes = actor.GetInventoryChanges();
+        if (!changes || !changes->entryList) return worn;
+        for (auto* entry : *changes->entryList) {
+            auto* armor = entry && entry->object ? entry->object->As<RE::TESObjectARMO>() : nullptr;
+            if (armor && entry->IsWorn()) worn.push_back(armor);
+        }
+        return worn;
+    }
+
+    // When an item is equipped the game looks for conflicts in the drawn armor, which is the outfit here. These two
+    // make it look at the armor that is really worn; otherwise pieces of the same slot could be stacked.
+    bool ShouldFixEquipConflict(RE::TESForm* item, RE::Actor* actor)
+    {
+        return item && item->Is(RE::FormType::Armor) && ShouldOverrideSkinning(actor);
+    }
+
+    void UnequipConflictingArmor(std::uint32_t slotIndex, RE::Actor* actor)
+    {
+        auto* equipManager = RE::ActorEquipManager::GetSingleton();
+        if (!actor || !equipManager || slotIndex >= 32) return;
+        const auto slot = static_cast<RE::BGSBipedObjectForm::BipedObjectSlot>(1u << slotIndex);
+        for (auto* armor : WornArmor(*actor)) {
+            if (armor->HasPartOf(slot)) equipManager->UnequipObject(actor, armor, nullptr, 1, nullptr, false, false, true, false, nullptr);
+        }
+    }
+
+    // The game's own visitor for "which armor skill does this hit train"; it also reads the drawn armor.
+    struct WornArmorTypeVisitor
+    {
+        RE::TESObjectARMO** shield;
+        RE::TESObjectARMO** torso;
+        std::uint32_t light;
+        std::uint32_t heavy;
+    };
+    static_assert(sizeof(WornArmorTypeVisitor) == 0x18);
+
+    bool CountWornArmorTypes(RE::BipedAnim* biped, WornArmorTypeVisitor* visitor)
+    {
+        const auto reference = biped ? biped->actorRef.get() : nullptr;
+        auto* actor = reference ? reference->As<RE::Actor>() : nullptr;
+        if (!actor || !visitor || !ShouldOverrideSkinning(actor)) return false;
+        for (const auto* armor : WornArmor(*actor)) {
+            if (armor->IsShield()) continue;
+            const auto mask = static_cast<std::uint32_t>(armor->GetSlotMask());
+            const bool coversBody = (mask & static_cast<std::uint32_t>(RE::BGSBipedObjectForm::BipedObjectSlot::kBody)) != 0;
+            const auto weight = static_cast<std::uint32_t>(std::popcount(mask)) + (coversBody ? 1u : 0u);
+            if (armor->IsLightArmor()) visitor->light += weight;
+            else if (armor->IsHeavyArmor()) visitor->heavy += weight;
+        }
+        return true;
+    }
+
+    // A wrong address would corrupt game code, so check that a call is there before replacing it.
+    bool IsCallSite(std::uintptr_t hook, std::uintptr_t expected, std::string_view name)
+    {
+        if (*reinterpret_cast<const std::uint8_t*>(hook) != 0xE8) {
+            SKSE::log::error("{}: no call at {:X}; hook not installed", name, hook - REL::Module::get().base());
+            return false;
+        }
+        std::int32_t displacement = 0;
+        std::memcpy(&displacement, reinterpret_cast<const void*>(hook + 1), sizeof(displacement));
+        if (hook + 5 + displacement != expected) {
+            SKSE::log::warn("{}: the call at {:X} was already changed, probably by another mod", name, hook - REL::Module::get().base());
+        }
+        return true;
+    }
+
+    // Hook sites, register use and visitor layout: SkyrimOutfitSystemSE (see README, Credits).
+    template <bool AE>
+    void ApplyWornArmorHooks()
+    {
+        {
+            const auto hook = REL::ID(AE ? 38004 : 36979).address() + 0x97;
+            const auto testBodyPart = REL::ID(AE ? 14119 : 14026).address();
+            struct Code : Xbyak::CodeGenerator {
+                Code(std::uintptr_t hookAddress, std::uintptr_t testAddress) {
+                    // rdi: actor, rbx: body slot index, item: second argument of the patched function
+                    Xbyak::Label out, noConflict, test, shouldFix, unequip;
+                    call(ptr[rip + test]); test_(); jz(noConflict);
+                    push(rcx); mov(rcx, ptr[rsp + 0x10 + 0x08 + 0xC8]); mov(rdx, rdi);
+                    sub(rsp, 0x28); call(ptr[rip + shouldFix]); add(rsp, 0x28); pop(rcx);
+                    test_(); mov(eax, 1); jz(out);
+                    mov(ecx, ebx); mov(rdx, rdi); sub(rsp, 0x20); call(ptr[rip + unequip]); add(rsp, 0x20);
+                    L(noConflict); xor_(al, al);
+                    L(out); jmp(ptr[rip]); dq(hookAddress + 5);
+                    L(test); dq(testAddress);
+                    L(shouldFix); dq(reinterpret_cast<std::uintptr_t>(&ShouldFixEquipConflict));
+                    L(unequip); dq(reinterpret_cast<std::uintptr_t>(&UnequipConflictingArmor));
+                }
+                void test_() { Xbyak::CodeGenerator::test(al, al); }
+            };
+            if (IsCallSite(hook, testBodyPart, "Equip conflict fix")) {
+                Code code(hook, testBodyPart);
+                g_branchTrampoline->write_branch<5>(hook, g_localTrampoline->allocate(code));
+                SKSE::log::info("Installed equip conflict fix");
+            }
+        }
+        if constexpr (AE) {
+            // The visitor was inlined: shield r13, torso rbx, light r15d, heavy ebp.
+            const auto hook = REL::ID(38627).address() + 0x373;
+            const auto getBodyArmor = REL::ID(15696).address();
+            struct Code : Xbyak::CodeGenerator {
+                Code(std::uintptr_t hookAddress, std::uintptr_t vanillaAddress) {
+                    Xbyak::Label counted, count, vanilla;
+                    push(rcx); sub(rsp, 8); mov(ptr[rsp], r15d); mov(ptr[rsp + 4], ebp); push(rbx); push(r13);
+                    mov(rdx, rsp); sub(rsp, 0x20); call(ptr[rip + count]); add(rsp, 0x20);
+                    pop(r13); pop(rbx); mov(r15d, ptr[rsp]); mov(ebp, ptr[rsp + 4]); add(rsp, 8); pop(rcx);
+                    test(al, al); jnz(counted);
+                    call(ptr[rip + vanilla]); jmp(ptr[rip]); dq(hookAddress + 5);
+                    // Skip the inlined loop over the drawn armor.
+                    L(counted); mov(r12, 0); jmp(ptr[rip]); dq(hookAddress + 0x7B);
+                    L(count); dq(reinterpret_cast<std::uintptr_t>(&CountWornArmorTypes));
+                    L(vanilla); dq(vanillaAddress);
+                }
+            };
+            if (IsCallSite(hook, getBodyArmor, "Armor skill fix")) {
+                Code code(hook, getBodyArmor);
+                g_branchTrampoline->write_branch<5>(hook, g_localTrampoline->allocate(code));
+                SKSE::log::info("Installed armor skill fix");
+            }
+        } else {
+            const auto hook = REL::ID(37589).address() + 0x52;
+            const auto visit = REL::ID(37688).address();
+            struct Code : Xbyak::CodeGenerator {
+                Code(std::uintptr_t hookAddress, std::uintptr_t vanillaAddress) {
+                    Xbyak::Label out, count, vanilla;
+                    push(rcx); push(rdx); sub(rsp, 0x20); call(ptr[rip + count]); add(rsp, 0x20); pop(rdx); pop(rcx);
+                    test(al, al); jnz(out); call(ptr[rip + vanilla]);
+                    L(out); jmp(ptr[rip]); dq(hookAddress + 5);
+                    L(count); dq(reinterpret_cast<std::uintptr_t>(&CountWornArmorTypes));
+                    L(vanilla); dq(vanillaAddress);
+                }
+            };
+            if (IsCallSite(hook, visit, "Armor skill fix")) {
+                Code code(hook, visit);
+                g_branchTrampoline->write_branch<5>(hook, g_localTrampoline->allocate(code));
+                SKSE::log::info("Installed armor skill fix");
+            }
+        }
+    }
+
+    // The game sends no event when the player leaves combat, so this runs after every combat and death event. It is
+    // posted because the player's own state changes only after the event.
+    void QueuePlayerCombatCheck()
+    {
+        SKSE::GetTaskInterface()->AddTask([] {
+            static bool wasInCombat = false;
+            auto* player = RE::PlayerCharacter::GetSingleton();
+            if (!player) return;
+            const bool inCombat = player->IsInCombat();
+            if (std::exchange(wasInCombat, inCombat) != inCombat && IsManaged(player)) RefreshActorInternal(player);
+        });
     }
 
     template <bool AE>
@@ -171,15 +340,21 @@ namespace
 
     class EventSink final :
         public RE::BSTEventSink<RE::TESCombatEvent>,
+        public RE::BSTEventSink<RE::TESDeathEvent>,
         public RE::BSTEventSink<RE::TESActorLocationChangeEvent>,
         public RE::BSTEventSink<RE::TESCellAttachDetachEvent>
     {
     public:
         RE::BSEventNotifyControl ProcessEvent(const RE::TESCombatEvent* event, RE::BSTEventSource<RE::TESCombatEvent>*) override {
+            QueuePlayerCombatCheck();
             if (event) {
                 if (auto* actor = event->actor ? event->actor->As<RE::Actor>() : nullptr; IsManaged(actor)) RefreshActorInternal(actor);
                 if (auto* actor = event->targetActor ? event->targetActor->As<RE::Actor>() : nullptr; IsManaged(actor)) RefreshActorInternal(actor);
             }
+            return RE::BSEventNotifyControl::kContinue;
+        }
+        RE::BSEventNotifyControl ProcessEvent(const RE::TESDeathEvent*, RE::BSTEventSource<RE::TESDeathEvent>*) override {
+            QueuePlayerCombatCheck();
             return RE::BSEventNotifyControl::kContinue;
         }
         RE::BSEventNotifyControl ProcessEvent(const RE::TESActorLocationChangeEvent* event, RE::BSTEventSource<RE::TESActorLocationChangeEvent>*) override {
@@ -207,6 +382,7 @@ void OutfitRuntime::InstallHooks()
     g_localTrampoline->create(64 * 1024);
     if (REL::Module::IsAE()) ApplyEssentialHooks<true>(); else ApplyEssentialHooks<false>();
     SKSE::log::info("Installed visual outfit ArmorAddon hooks");
+    if (REL::Module::IsAE()) ApplyWornArmorHooks<true>(); else ApplyWornArmorHooks<false>();
 }
 
 void OutfitRuntime::InitializeEvents()
@@ -214,6 +390,7 @@ void OutfitRuntime::InitializeEvents()
     auto* source = RE::ScriptEventSourceHolder::GetSingleton();
     if (!source) return;
     source->AddEventSink<RE::TESCombatEvent>(&g_eventSink);
+    source->AddEventSink<RE::TESDeathEvent>(&g_eventSink);
     source->AddEventSink<RE::TESActorLocationChangeEvent>(&g_eventSink);
     source->AddEventSink<RE::TESCellAttachDetachEvent>(&g_eventSink);
 }
@@ -257,6 +434,7 @@ void OutfitRuntime::Configure(const nlohmann::json& data)
     for (const auto& [id, assignment] : g_assignments) g_refreshIds.insert(id);
     for (const auto& [id, assignment] : assignments) g_refreshIds.insert(id);
     g_assignments = std::move(assignments);
+    g_enabled = data.value("enabled", true);
 }
 
 void OutfitRuntime::RefreshAll()

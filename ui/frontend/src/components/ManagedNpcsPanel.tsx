@@ -29,6 +29,10 @@ const assignmentFields: Array<{ key: AssignmentKey; label: string }> = [
   { key: "dungeons", label: "Dungeons" }
 ];
 
+// An empty value clears the assignment.
+const noOutfit: SkyrimSelectOption = { value: "", label: "None" };
+const parseAssignment = (value: string): OutfitAssignment => value ? JSON.parse(value) : { outfit: "", variant: "" };
+
 export interface ManagedOutfit {
   name: string;
   variants: string[];
@@ -43,14 +47,14 @@ export function ManagedNpcsPanel({ npcs, nearbyNpcs, outfits }: { npcs: ManagedN
   const visibleNpcs = useMemo(() => npcs.filter((npc) => npc.name.toLocaleLowerCase().includes(query.toLocaleLowerCase())), [npcs, query]);
   const selectedNpc = npcs.find((npc) => npc.formId === selectedId) ?? npcs[0];
   const selectedNearbyNpc = selectedNpc ? nearbyNpcs.find((npc) => npc.formId === selectedNpc.formId) : undefined;
-  const outfitOptions = useMemo<SkyrimSelectOption[]>(() => outfits.flatMap((outfit) => {
+  const outfitOptions = useMemo<SkyrimSelectOption[]>(() => [noOutfit, ...outfits.flatMap((outfit) => {
     const variants = outfit.variants.length ? outfit.variants : ["Default"];
     if (variants.length === 1) return [{ value: JSON.stringify({ outfit: outfit.name, variant: variants[0] }), label: outfit.name }];
     return [
       { value: `group:${outfit.name}`, label: outfit.name, disabled: true },
       ...variants.map((variant) => ({ value: JSON.stringify({ outfit: outfit.name, variant }), label: `${outfit.name} - ${variant}`, indent: true }))
     ];
-  }), [outfits]);
+  })], [outfits]);
 
   useEffect(() => {
     if (npcs.length && !npcs.some((npc) => npc.formId === selectedId)) setSelectedId(npcs[0].formId);
@@ -106,10 +110,10 @@ export function ManagedNpcsPanel({ npcs, nearbyNpcs, outfits }: { npcs: ManagedN
             const assignment = selectedNpc[key];
             const selectedValue = assignment?.outfit ? JSON.stringify(assignment) : "";
             const validValue = outfitOptions.some((option) => option.value === selectedValue) ? selectedValue : "";
-            return <div className="managed-world-field" key={key}><span>{label}</span><SkyrimSelect options={outfitOptions} value={validValue} placeholder="Select an outfit" onChange={(value) => updateNpc({ [key]: JSON.parse(value) as OutfitAssignment })} /></div>;
+            return <div className="managed-world-field" key={key}><span>{label}</span><SkyrimSelect options={outfitOptions} value={validValue} placeholder="Select an outfit" onChange={(value) => updateNpc({ [key]: parseAssignment(value) })} /></div>;
           })}
           <h2 className="managed-location-heading">By Behaviour</h2>
-          <div className="managed-world-field"><span>Combat</span><SkyrimSelect options={outfitOptions} value={selectedNpc.combat?.outfit && outfitOptions.some((option) => option.value === JSON.stringify(selectedNpc.combat)) ? JSON.stringify(selectedNpc.combat) : ""} placeholder="Select an outfit" onChange={(value) => updateNpc({ combat: JSON.parse(value) as OutfitAssignment })} /></div>
+          <div className="managed-world-field"><span>Combat</span><SkyrimSelect options={outfitOptions} value={selectedNpc.combat?.outfit && outfitOptions.some((option) => option.value === JSON.stringify(selectedNpc.combat)) ? JSON.stringify(selectedNpc.combat) : ""} placeholder="Select an outfit" onChange={(value) => updateNpc({ combat: parseAssignment(value) })} /></div>
         </div>}
       </section>
     </div>

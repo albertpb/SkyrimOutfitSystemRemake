@@ -48,8 +48,11 @@ namespace
     PHANTASM_API::ViewId g_previewView = 0;
     PHANTASM_API::ViewId g_npcPreviewView = 0;
     RE::ActorHandle g_previewActor;
+    // True while the wardrobe is on screen, whether or not a view is currently drawing.
+    bool g_previewWanted = false;
     std::vector<RE::FormID> g_previewEquipment;
     nlohmann::json g_outfits = {
+        { "enabled", true },
         { "outfits", nlohmann::json::array() },
         { "hoverPreview", false },
         { "managedNpcs", nlohmann::json::array() }
@@ -369,25 +372,26 @@ namespace
         SKSE::log::info("Phantasm {} is available for wardrobe previews", api->pluginVersion);
     }
 
-    // Removes a preview actor from the world and, once its cell is purged, from the save.
-    void DeletePreviewActor(RE::Actor& actor)
+    // Preview actors are only ever disabled. Marking one as deleted frees it while the engine's movement jobs may still
+    // be using it, which crashes the game (SkyrimSE.exe+0783642 on 1.6.1170).
+    void DisablePreviewActor(RE::Actor& actor)
     {
-        if (actor.IsDeleted()) return;
-        SKSE::log::info("Deleting DummyOutfit preview actor {:08X}", actor.GetFormID());
-        if (!actor.IsDisabled()) actor.Disable();
-        actor.SetDelete(true);
+        if (actor.IsDeleted() || actor.IsDisabled()) return;
+        actor.Disable();
+        SKSE::log::info("Disabled DummyOutfit preview actor {:08X}", actor.GetFormID());
     }
 
+    // Hides the preview actor and keeps it for the next preview.
     void RetirePreviewActor()
     {
         const auto handle = g_previewActor;
-        g_previewActor.reset();
         const auto actor = handle.get();
         if (!actor) return;
         OutfitRuntime::ClearPreviewOutfit(actor->GetFormID());
         // Phantasm closes its view in a later game task, so let that run before the actor goes away.
         PostToGame([handle] {
-            if (const auto retired = handle.get()) DeletePreviewActor(*retired);
+            if (g_previewWanted && handle == g_previewActor) return;  // reopened meanwhile
+            if (const auto retired = handle.get()) DisablePreviewActor(*retired);
         });
     }
 
@@ -398,7 +402,7 @@ namespace
         return actor && !actor->IsDeleted() ? actor.get() : nullptr;
     }
 
-    RE::Actor* CreatePreviewActor()
+    RE::Actor* AcquirePreviewActor()
     {
         auto* player = RE::PlayerCharacter::GetSingleton();
         auto* data = RE::TESDataHandler::GetSingleton();
@@ -410,6 +414,18 @@ namespace
         auto location = player->GetPosition();
         location.x += 5000.0F;
         location.y += 5000.0F;
+        if (auto* existing = PreviewActor()) {
+            if (existing->IsDisabled()) {
+                // Moved while it has no 3D, so it is never seen beside the player.
+                existing->MoveTo(player);
+                existing->SetPosition(location, false);
+                existing->Enable(false);
+                existing->EnableAI(false);
+                existing->SetCollision(false);
+                SKSE::log::info("Reused DummyOutfit preview actor {:08X}", existing->GetFormID());
+            }
+            return existing;
+        }
         const auto handle = data->CreateReferenceAtLocation(base, location, player->GetAngle(), player->GetParentCell(),
             player->GetWorldspace(), nullptr, nullptr, RE::ObjectRefHandle(), false, true);
         auto reference = handle.get();
@@ -444,11 +460,19 @@ namespace
         return true;
     }
 
+    void ProcessPreviewOpen();
+
     void ApplyPreviewEquipment()
     {
-        if (!g_previewView) return;
+        if (!g_previewWanted) return;
         auto* actor = PreviewActor();
-        if (!actor) return;
+        if (!g_previewView || !actor) {
+            // The game can unload the actor while the wardrobe is open, which ends its view: start over.
+            if (g_phantasm && g_previewView) g_phantasm->CloseView(g_previewView);
+            g_previewView = 0;
+            ProcessPreviewOpen();
+            return;
+        }
         OutfitRuntime::SetPreviewOutfit(actor->GetFormID(), g_previewEquipment);
         OutfitRuntime::RefreshActor(actor->GetFormID());
         g_phantasm->CloseView(g_previewView);
@@ -458,14 +482,13 @@ namespace
 
     void ProcessPreviewOpen()
     {
+        g_previewWanted = true;
         if (g_previewView) return;
         if (!g_phantasm) {
             SendPreviewState("unavailable", {}, "phantasm-not-installed");
             return;
         }
-        // A view that ended by itself can leave its actor behind, possibly in another cell.
-        RetirePreviewActor();
-        auto* actor = CreatePreviewActor();
+        auto* actor = AcquirePreviewActor();
         if (!actor) {
             SendPreviewState("unavailable", {}, "preview-actor-unavailable");
             SKSE::log::warn("Preview actor {}:{:08X} is unavailable", kPluginFile, kPreviewActorLocalId);
@@ -474,6 +497,7 @@ namespace
         OutfitRuntime::SetPreviewOutfit(actor->GetFormID(), g_previewEquipment);
         OutfitRuntime::RefreshActor(actor->GetFormID());
         if (!OpenWardrobePreview(actor)) {
+            g_previewWanted = false;
             RetirePreviewActor();
             SendPreviewState("unavailable", {}, "open-refused");
             SKSE::log::warn("Phantasm refused the player preview");
@@ -484,6 +508,7 @@ namespace
 
     void ClosePreview()
     {
+        g_previewWanted = false;
         if (g_phantasm && g_previewView) g_phantasm->CloseView(g_previewView);
         g_previewView = 0;
         RetirePreviewActor();
@@ -767,11 +792,13 @@ namespace
     nlohmann::json ValidateOutfits(const nlohmann::json& input)
     {
         nlohmann::json output = {
+            { "enabled", true },
             { "outfits", nlohmann::json::array() },
             { "hoverPreview", false },
             { "managedNpcs", nlohmann::json::array() }
         };
         if (!input.is_object()) return output;
+        if (input.contains("enabled") && input["enabled"].is_boolean()) output["enabled"] = input["enabled"];
         if (input.contains("hoverPreview") && input["hoverPreview"].is_boolean()) output["hoverPreview"] = input["hoverPreview"];
         std::unordered_set<std::string> npcIds;
         const auto managedNpcs = input.value("managedNpcs", nlohmann::json::array());
@@ -984,7 +1011,8 @@ namespace
             base->GetLocalFormID() == kPreviewActorLocalId;
     }
 
-    // Deletes the actors that earlier versions, or a save made with the wardrobe open, left in the loaded game.
+    // Adopts one of the preview actors stored in the loaded game, so that saves never gain a second one, and disables
+    // the rest: earlier versions could leave several.
     void RemoveStalePreviewDummies()
     {
         g_previewActor.reset();
@@ -1000,9 +1028,12 @@ namespace
             }
         }
         for (const auto id : stale) {
-            if (auto* actor = RE::TESForm::LookupByID<RE::Actor>(id)) DeletePreviewActor(*actor);
+            auto* actor = RE::TESForm::LookupByID<RE::Actor>(id);
+            if (!actor || actor->IsDeleted()) continue;
+            DisablePreviewActor(*actor);
+            if (!g_previewActor) g_previewActor = actor->CreateRefHandle();
         }
-        if (!stale.empty()) SKSE::log::info("Found {} stale DummyOutfit reference(s)", stale.size());
+        if (!stale.empty()) SKSE::log::info("Found {} stored DummyOutfit reference(s)", stale.size());
     }
 
     // Catches stale actors that only appear when their cell attaches.
@@ -1017,7 +1048,7 @@ namespace
             // The current actor also attaches, before its handle is stored; by the time this runs it is known.
             PostToGame([handle = actor->CreateRefHandle()] {
                 if (handle == g_previewActor) return;
-                if (const auto stale = handle.get()) DeletePreviewActor(*stale);
+                if (const auto stale = handle.get()) DisablePreviewActor(*stale);
             });
             return RE::BSEventNotifyControl::kContinue;
         }
@@ -1068,17 +1099,24 @@ namespace
         std::vector<RE::FormID> portraitActors;
         const auto portraitGeneration = ++g_npcPortraitGeneration;
         if (player && processLists) {
+            // The player comes first and is always listed, whatever the radius.
+            auto playerJson = NearbyNpcJson(*player, 0.0F);
+            playerJson["title"] = "Player";
+            nearbyNpcs.push_back(std::move(playerJson));
+            portraitActors.push_back(player->GetFormID());
             const auto playerPosition = player->GetPosition();
             constexpr float kGameUnitsPerMeter = 70.0F;
             processLists->ForAllActors([&](RE::Actor* actor) {
                 if (!actor || actor == player || actor->IsDead() || !IsHumanoidRace(actor->GetRace()) || !actor->GetActorBase() || IsPreviewDummy(*actor)) return RE::BSContainer::ForEachResult::kContinue;
+                // The process lists keep actors that went indoors or were unloaded; those cannot be drawn.
+                if (!actor->Is3DLoaded() || actor->IsDisabled()) return RE::BSContainer::ForEachResult::kContinue;
                 const auto distanceMeters = actor->GetPosition().GetDistance(playerPosition) / kGameUnitsPerMeter;
                 if (distanceMeters > request->radiusMeters) return RE::BSContainer::ForEachResult::kContinue;
                 nearbyNpcs.push_back(NearbyNpcJson(*actor, distanceMeters));
                 portraitActors.push_back(actor->GetFormID());
                 return nearbyNpcs.size() >= 50 ? RE::BSContainer::ForEachResult::kStop : RE::BSContainer::ForEachResult::kContinue;
             });
-            std::ranges::sort(nearbyNpcs, {}, [](const nlohmann::json& npc) { return npc["distance"].get<float>(); });
+            std::ranges::sort(nearbyNpcs.begin() + 1, nearbyNpcs.end(), {}, [](const nlohmann::json& npc) { return npc["distance"].get<float>(); });
         }
         nlohmann::json npcs = nearbyNpcs;
         if (g_magelight.v4()) g_magelight.v4()->InteropCall(request->view, "npcs:nearby", npcs.dump().c_str());
@@ -1109,7 +1147,8 @@ namespace
                 { "baseId", HexIndex(actor->GetActorBase()->GetFormID(), 8) }
             });
             if (!npc) return;
-            (*npc)["name"] = name && name[0] ? name : "Unnamed NPC";
+            // The file is shared by every save, so the player's entry is not named after one character.
+            (*npc)["name"] = actor->IsPlayerRef() ? "Player" : name && name[0] ? name : "Unnamed NPC";
             (*npc)["enabled"] = true;
             for (const auto context : { "world", "town", "cities", "dungeons", "combat" }) {
                 (*npc)[context] = { { "outfit", "" }, { "variant", "" } };
@@ -1160,7 +1199,8 @@ namespace
         for (auto& npc : g_outfits["managedNpcs"]) {
             if (npc.value("formId", "") != formId) continue;
             if (request->hasEnabled) npc["enabled"] = request->enabled;
-            if (request->hasAssignment && HasOutfitVariant(request->outfit, request->variant)) {
+            const bool clears = request->outfit.empty() && request->variant.empty();
+            if (request->hasAssignment && (clears || HasOutfitVariant(request->outfit, request->variant))) {
                 npc[request->context] = { { "outfit", request->outfit }, { "variant", request->variant } };
             }
             SaveOutfits();

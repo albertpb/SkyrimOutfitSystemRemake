@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useChannel, useSend } from "@magelight/react";
+import { useChannel, useSend, useUIMode } from "@magelight/react";
 import { OptionsPanel } from "./components/OptionsPanel";
 import { AddNpcsPanel, type NearbyNpc } from "./components/AddNpcsPanel";
 import { ManagedNpcsPanel, type ManagedNpc } from "./components/ManagedNpcsPanel";
@@ -21,10 +21,11 @@ interface PreviewPayload {
 
 interface StoredVariant { name: string; items: ArmorInfo[]; }
 interface StoredOutfit { name: string; variants: StoredVariant[]; }
-interface StoredWardrobes { outfits: StoredOutfit[]; hoverPreview: boolean; managedNpcs: ManagedNpc[]; }
+interface StoredWardrobes { enabled: boolean; outfits: StoredOutfit[]; hoverPreview: boolean; managedNpcs: ManagedNpc[]; }
 
 export function App() {
   const send = useSend();
+  const uiMode = useUIMode();
   const plugins = useChannel<PluginInfo[]>("plugins:list", []);
   const armorList = useChannel<ArmorListPayload>("items:list", { plugin: "", items: [] });
   const preview = useChannel<PreviewPayload>("preview:state", { state: "idle" });
@@ -45,10 +46,11 @@ export function App() {
   const [hoverPreview, setHoverPreview] = useState(false);
   const [wardrobesLoaded, setWardrobesLoaded] = useState(false);
   const [managedNpcs, setManagedNpcs] = useState<ManagedNpc[]>([]);
+  const [npcRadius, setNpcRadius] = useState(15);
+  const showsNpcs = screen === "add-npcs" || screen === "managed-npcs";
 
   useEffect(() => send("plugins:request"), [send]);
   useEffect(() => send("outfits:request"), [send]);
-  useEffect(() => send("npcs:request", { radius: 15 }), [send]);
   useEffect(() => {
     if (!storedWardrobes || wardrobesLoaded) return;
     const nextVariants: Record<string, string[]> = {};
@@ -60,6 +62,7 @@ export function App() {
     setOutfits(storedWardrobes.outfits.map((outfit) => outfit.name));
     setOutfitVariants(nextVariants);
     setVariantItems(nextItems);
+    setEnabled(storedWardrobes.enabled ?? true);
     setHoverPreview(storedWardrobes.hoverPreview);
     setManagedNpcs(storedWardrobes.managedNpcs ?? []);
     setWardrobesLoaded(true);
@@ -69,21 +72,16 @@ export function App() {
     const incoming = storedWardrobes.managedNpcs ?? [];
     setManagedNpcs((current) => JSON.stringify(current) === JSON.stringify(incoming) ? current : incoming);
   }, [storedWardrobes]);
+  // Characters move and unload, so scan again whenever a panel that lists them comes on screen.
   useEffect(() => {
+    if (uiMode && showsNpcs) send("npcs:request", { radius: npcRadius });
+  }, [send, uiMode, showsNpcs, npcRadius]);
+  // The host loads this page in the background, so mounting does not mean that the wardrobe is on screen.
+  useEffect(() => {
+    if (!uiMode) return;
     send("preview:open");
     return () => send("preview:close");
-  }, [send]);
-  useEffect(() => {
-    const openPreview = () => {
-      if (!document.hidden) send("preview:open");
-    };
-    document.addEventListener("visibilitychange", openPreview);
-    window.addEventListener("focus", openPreview);
-    return () => {
-      document.removeEventListener("visibilitychange", openPreview);
-      window.removeEventListener("focus", openPreview);
-    };
-  }, [send]);
+  }, [send, uiMode]);
 
   const selectPlugin = (plugin: string) => {
     setSelectedPlugin(plugin);
@@ -106,6 +104,7 @@ export function App() {
   useEffect(() => {
     if (!wardrobesLoaded) return;
     send("outfits:save", {
+      enabled,
       hoverPreview,
       managedNpcs,
       outfits: outfits.map((name) => ({
@@ -113,7 +112,7 @@ export function App() {
         variants: (outfitVariants[name] ?? ["Default"]).map((variant) => ({ name: variant, items: variantItems[variantKey(name, variant)] ?? [] }))
       }))
     });
-  }, [send, wardrobesLoaded, hoverPreview, managedNpcs, outfits, outfitVariants, variantItems]);
+  }, [send, wardrobesLoaded, enabled, hoverPreview, managedNpcs, outfits, outfitVariants, variantItems]);
 
   const addItem = (item: ArmorInfo) => {
     if (!selectedOutfit || !selectedVariant) return;
@@ -122,11 +121,6 @@ export function App() {
       const items = current[key] ?? [];
       return items.some((currentItem) => currentItem.formId === item.formId) ? current : { ...current, [key]: [...items, item] };
     });
-  };
-
-  const toggleEnabled = (checked: boolean) => {
-    setEnabled(checked);
-    send("options:set-enabled", { enabled: checked });
   };
 
   const removeItem = (formId: string) => {
@@ -194,9 +188,9 @@ export function App() {
       <div className="app-layout grid h-[calc(100vh-6.5rem)] grid-cols-[15rem_minmax(0,1fr)]">
         <Sidebar screen={screen} onScreenChange={setScreen} />
         <section className="min-h-0 overflow-hidden">
-          {screen === "options" && <OptionsPanel enabled={enabled} hoverPreview={hoverPreview} onEnabledChange={toggleEnabled} onHoverPreviewChange={(checked) => { setHoverPreview(checked); if (!checked) setHoveredItem(null); }} />}
+          {screen === "options" && <OptionsPanel enabled={enabled} hoverPreview={hoverPreview} onEnabledChange={setEnabled} onHoverPreviewChange={(checked) => { setHoverPreview(checked); if (!checked) setHoveredItem(null); }} />}
           {screen === "wardrobes" && <WardrobesPanel plugins={plugins} items={armorList.plugin === selectedPlugin ? armorList.items : []} outfits={outfits} variants={selectedOutfit ? outfitVariants[selectedOutfit] ?? ["Default"] : []} selectedOutfit={selectedOutfit} selectedVariant={selectedVariant} selectedPlugin={selectedPlugin} query={query} variantItems={selectedItems} preview={preview} onPreviewOrbit={(dx) => send("preview:orbit", { dx, dy: 0 })} onItemHover={hoverPreview ? setHoveredItem : () => undefined} onOutfitSelect={selectOutfit} onVariantSelect={setSelectedVariant} onPluginSelect={selectPlugin} onQueryChange={setQuery} onItemAdd={addItem} onItemRemove={removeItem} onOutfitAdd={() => setShowAddOutfit(true)} onOutfitRemove={removeOutfit} onVariantAdd={() => setShowAddVariant(true)} onVariantRemove={removeVariant} />}
-          {screen === "add-npcs" && <AddNpcsPanel npcs={nearbyNpcs} managedNpcIds={managedNpcs.map((npc) => npc.formId)} />}
+          {screen === "add-npcs" && <AddNpcsPanel radius={npcRadius} onRadiusChange={setNpcRadius} npcs={nearbyNpcs} managedNpcIds={managedNpcs.map((npc) => npc.formId)} />}
           {screen === "managed-npcs" && <ManagedNpcsPanel npcs={managedNpcs} nearbyNpcs={nearbyNpcs} outfits={outfits.map((name) => ({ name, variants: outfitVariants[name] ?? ["Default"] }))} />}
         </section>
       </div>

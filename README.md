@@ -1,6 +1,6 @@
 # Skyrim Outfit System Remake
 
-Clean-room SKSE plugin foundation for Skyrim SE and AE. The original project is included in the parent VS Code workspace only as a technical reference.
+SKSE plugin for Skyrim SE and AE that changes how actors look without changing what they wear.
 
 ## Build
 
@@ -12,6 +12,12 @@ cmake --build --preset release
 ```
 
 The DLL is written to `dist/Data/SKSE/Plugins/`.
+
+The preview actor's plugin and FaceGen files are kept in `assets/Data`. The build does not deploy them: copy that folder over `dist/Data` for a clean `dist`, and copy the files back after editing them in the Creation Kit.
+
+## Credits
+
+The armor hooks in `src/OutfitRuntime.cpp` (hook sites, register use and the equip conflict and armor skill fixes) are adapted from [SkyrimOutfitSystemSE](https://gitlab.com/metricexpansion/SkyrimOutfitSystemSE), which is licensed under CC BY-NC-SA 4.0.
 
 ## Interface
 

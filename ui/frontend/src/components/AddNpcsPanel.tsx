@@ -33,12 +33,11 @@ function Attribute({ icon, label, value, color }: { icon: React.ReactNode; label
   return <div className="npc-attribute"><div className="npc-attribute-label">{icon}<span>{label}</span><strong>{value ? `${value.current} / ${value.maximum}` : "--"}</strong></div><div className="npc-meter"><span style={{ width: `${percentage}%`, backgroundColor: color }} /></div></div>;
 }
 
-export function AddNpcsPanel({ npcs, managedNpcIds }: { npcs: NearbyNpc[]; managedNpcIds: string[] }) {
+export function AddNpcsPanel({ radius, onRadiusChange, npcs, managedNpcIds }: { radius: number; onRadiusChange: (radius: number) => void; npcs: NearbyNpc[]; managedNpcIds: string[] }) {
   const send = useSend();
   const npcPreview = useChannel<{ state: string; imageUrl?: string }>("npcs:preview-state", { state: "idle" });
   const portrait = useChannel<{ formId: string; imageUrl: string } | null>("npcs:portrait", null);
   const [query, setQuery] = useState("");
-  const [radius, setRadius] = useState("15");
   const [selectedId, setSelectedId] = useState("");
   const [addedIds, setAddedIds] = useState<Set<string>>(() => new Set());
   const [portraits, setPortraits] = useState<Map<string, string>>(() => new Map());
@@ -64,7 +63,8 @@ export function AddNpcsPanel({ npcs, managedNpcIds }: { npcs: NearbyNpc[]; manag
     return () => send("npcs:preview-close");
   }, [selectedNpc?.formId, send]);
 
-  const refresh = () => send("npcs:request", { radius: Number(radius) });
+  const previewFailed = npcPreview.state === "ended" || npcPreview.state === "unavailable";
+  const refresh = () => send("npcs:request", { radius });
   const addSelectedNpc = () => {
     if (!selectedNpc) return;
     setAddedIds((current) => new Set(current).add(identity(selectedNpc)));
@@ -74,7 +74,7 @@ export function AddNpcsPanel({ npcs, managedNpcIds }: { npcs: NearbyNpc[]; manag
   return <div className="npc-panel-grid h-full min-h-0 gap-3 p-3">
     <section className="ornamental-panel npc-list-panel flex min-h-0 flex-col p-4">
       <OrnamentalCorners />
-      <header className="npc-panel-header"><div className="npc-panel-title-row"><h1><Crosshair size={26} /> Nearby NPCs</h1><button className="npc-refresh-button" title="Refresh nearby NPCs" onClick={refresh}><RefreshCw size={16} /> Refresh</button></div><div className="npc-panel-meta-row"><p>NPCs detected around the player.</p><div className="npc-radius"><span>Radius</span><SkyrimSelect options={["15 m", "30 m", "60 m"]} value={`${radius} m`} onChange={(value) => { const nextRadius = String(Number.parseInt(value, 10)); setRadius(nextRadius); send("npcs:request", { radius: Number(nextRadius) }); }} /></div></div></header>
+      <header className="npc-panel-header"><div className="npc-panel-title-row"><h1><Crosshair size={26} /> Nearby NPCs</h1><button className="npc-refresh-button" title="Refresh nearby NPCs" onClick={refresh}><RefreshCw size={16} /> Refresh</button></div><div className="npc-panel-meta-row"><p>NPCs detected around the player.</p><div className="npc-radius"><span>Radius</span><SkyrimSelect options={["15 m", "30 m", "60 m"]} value={`${radius} m`} onChange={(value) => onRadiusChange(Number.parseInt(value, 10))} /></div></div></header>
       <label className="search-box mb-4 flex items-center gap-3"><Search size={20} /><input placeholder="Search nearby NPCs..." value={query} onChange={(event) => setQuery(event.target.value)} /></label>
       <div className="min-h-0 flex-1 overflow-y-auto pr-1">
         {visibleNpcs.length ? visibleNpcs.map((npc) => <button className={`npc-list-item ${identity(npc) === identity(selectedNpc ?? npc) ? "selected" : ""}`} key={identity(npc)} onClick={() => setSelectedId(identity(npc))}>
@@ -86,7 +86,7 @@ export function AddNpcsPanel({ npcs, managedNpcIds }: { npcs: NearbyNpc[]; manag
 
     <section className="ornamental-panel npc-preview-panel relative flex min-h-0 items-center justify-center p-4">
       <OrnamentalCorners />
-      {npcPreview.imageUrl ? <img className="npc-preview-image" src={npcPreview.imageUrl} alt={`${selectedNpc?.name ?? "NPC"} preview`} /> : <div className="npc-preview-empty"><Users size={58} /><span>{selectedNpc ? "Preparing character preview..." : "Select a nearby NPC to inspect."}</span></div>}
+      {npcPreview.imageUrl ? <img className="npc-preview-image" src={npcPreview.imageUrl} alt={`${selectedNpc?.name ?? "NPC"} preview`} /> : <div className="npc-preview-empty"><Users size={58} /><span>{selectedNpc ? previewFailed ? "Preview unavailable: this character is no longer loaded nearby. Refresh the list." : "Preparing character preview..." : "Select a nearby NPC to inspect."}</span></div>}
       {selectedNpc && <p className="npc-preview-caption">{selectedNpc.name}</p>}
     </section>
 
