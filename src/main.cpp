@@ -3,11 +3,16 @@
 #include <RE/T/TESFile.h>
 #include <RE/T/TESNPC.h>
 #include <RE/T/TESObjectARMO.h>
+#include <RE/T/TESRace.h>
 #include <RE/P/PlayerCharacter.h>
+#include <RE/P/ProcessLists.h>
 #include <RE/A/ActorEquipManager.h>
+#include <RE/S/ScriptEventSourceHolder.h>
+#include <RE/T/TESCellAttachDetachEvent.h>
 #include <MagelightUI_Mod.h>
 #include <Phantasm_API.h>
 #include <nlohmann/json.hpp>
+#include "OutfitRuntime.h"
 
 #include <Windows.h>
 
@@ -37,10 +42,17 @@ namespace
     const PHANTASM_API::Interface1* g_phantasm = nullptr;
     PHANTASM_API::ClientId g_phantasmClient = 0;
     PHANTASM_API::ViewId g_previewView = 0;
+    PHANTASM_API::ViewId g_npcPreviewView = 0;
     RE::ActorHandle g_previewActor;
+    bool g_creatingPreviewActor = false;
+    bool g_previewActorInUse = false;
     std::vector<RE::FormID> g_previewEquipment;
-    std::vector<RE::FormID> g_appliedPreviewEquipment;
-    nlohmann::json g_outfits = { { "outfits", nlohmann::json::array() }, { "hoverPreview", false } };
+    nlohmann::json g_outfits = {
+        { "outfits", nlohmann::json::array() },
+        { "hoverPreview", false },
+        { "managedNpcs", nlohmann::json::array() }
+    };
+    std::uint32_t g_npcPortraitGeneration = 0;
 
     constexpr std::string_view kPluginFile = "SkyrimOutfitSystemRemake.esp";
     constexpr RE::FormID kPreviewActorLocalId = 0x00000D62;
@@ -51,6 +63,14 @@ namespace
         ::GetModuleFileNameW(nullptr, path, MAX_PATH);
         return std::filesystem::path(path).parent_path() / "Data" / "SKSE" / "Plugins" /
             "SkyrimOutfitSystemRemake" / "outfits.json";
+    }
+
+    std::filesystem::path ManagedNpcsFile()
+    {
+        wchar_t path[MAX_PATH]{};
+        ::GetModuleFileNameW(nullptr, path, MAX_PATH);
+        return std::filesystem::path(path).parent_path() / "Data" / "SKSE" / "Plugins" /
+            "SkyrimOutfitSystemRemake" / "managed_npcs.json";
     }
 
     struct PluginInfo
@@ -77,6 +97,50 @@ namespace
         std::string plugin;
     };
 
+    struct NearbyNpcsRequest
+    {
+        MAGELIGHT_API::ViewId view;
+        float radiusMeters;
+    };
+
+    struct AddNpcRequest
+    {
+        MAGELIGHT_API::ViewId view;
+        RE::FormID formId;
+    };
+
+    struct NpcPreviewRequest
+    {
+        MAGELIGHT_API::ViewId view;
+        RE::FormID formId;
+    };
+
+    struct NpcUpdateRequest
+    {
+        MAGELIGHT_API::ViewId view;
+        RE::FormID formId;
+        bool hasEnabled{ false };
+        bool enabled{ true };
+        bool hasAssignment{ false };
+        std::string context;
+        std::string outfit;
+        std::string variant;
+    };
+
+    struct NpcPortraitRequest
+    {
+        MAGELIGHT_API::ViewId view;
+        RE::FormID formId;
+        std::uint32_t generation;
+    };
+
+    struct RuntimeConfigRequest
+    {
+        nlohmann::json config;
+    };
+
+    std::string HexIndex(std::uint32_t value, int width);
+
     std::string JsonEscape(std::string_view value)
     {
         std::string escaped;
@@ -102,6 +166,95 @@ namespace
         if (!reason.empty()) json += ",\"reason\":\"" + JsonEscape(reason) + "\"";
         json += '}';
         g_magelight.v4()->InteropCall(g_wardrobeView, "preview:state", json.c_str());
+    }
+
+    void SendNpcPreviewState(std::string_view state, std::string_view imageUrl = {}, std::string_view reason = {})
+    {
+        if (!g_wardrobeView || !g_magelight.v4()) return;
+        std::string json = "{\"state\":\"" + std::string(state) + "\"";
+        if (!imageUrl.empty()) json += ",\"imageUrl\":\"" + JsonEscape(imageUrl) + "\"";
+        if (!reason.empty()) json += ",\"reason\":\"" + JsonEscape(reason) + "\"";
+        json += '}';
+        g_magelight.v4()->InteropCall(g_wardrobeView, "npcs:preview-state", json.c_str());
+    }
+
+    std::string Base64Encode(const std::vector<std::uint8_t>& bytes)
+    {
+        static constexpr char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        std::string result;
+        result.reserve((bytes.size() + 2) / 3 * 4);
+        for (std::size_t index = 0; index < bytes.size(); index += 3) {
+            const auto remaining = bytes.size() - index;
+            const auto value = (static_cast<std::uint32_t>(bytes[index]) << 16) |
+                (remaining > 1 ? static_cast<std::uint32_t>(bytes[index + 1]) << 8 : 0) |
+                (remaining > 2 ? static_cast<std::uint32_t>(bytes[index + 2]) : 0);
+            result += alphabet[(value >> 18) & 0x3F];
+            result += alphabet[(value >> 12) & 0x3F];
+            result += remaining > 1 ? alphabet[(value >> 6) & 0x3F] : '=';
+            result += remaining > 2 ? alphabet[value & 0x3F] : '=';
+        }
+        return result;
+    }
+
+    void WriteLittleEndian(std::vector<std::uint8_t>& bytes, std::size_t offset, std::uint32_t value)
+    {
+        bytes[offset] = static_cast<std::uint8_t>(value);
+        bytes[offset + 1] = static_cast<std::uint8_t>(value >> 8);
+        bytes[offset + 2] = static_cast<std::uint8_t>(value >> 16);
+        bytes[offset + 3] = static_cast<std::uint8_t>(value >> 24);
+    }
+
+    std::string RgbaToBmpDataUrl(const PHANTASM_API::Still& still)
+    {
+        if (!still.rgba || still.width == 0 || still.height == 0 || still.width > 512 || still.height > 512) return {};
+        const std::size_t rowSize = (static_cast<std::size_t>(still.width) * 3 + 3) & ~std::size_t(3);
+        const std::size_t imageSize = rowSize * still.height;
+        std::vector<std::uint8_t> bmp(54 + imageSize, 0);
+        bmp[0] = 'B'; bmp[1] = 'M';
+        WriteLittleEndian(bmp, 2, static_cast<std::uint32_t>(bmp.size()));
+        WriteLittleEndian(bmp, 10, 54);
+        WriteLittleEndian(bmp, 14, 40);
+        WriteLittleEndian(bmp, 18, still.width);
+        WriteLittleEndian(bmp, 22, still.height);
+        bmp[26] = 1;
+        bmp[28] = 24;
+        WriteLittleEndian(bmp, 34, static_cast<std::uint32_t>(imageSize));
+        for (std::uint32_t y = 0; y < still.height; ++y) {
+            const auto sourceY = still.height - 1 - y;
+            auto* destination = bmp.data() + 54 + rowSize * y;
+            const auto* source = still.rgba + static_cast<std::size_t>(sourceY) * still.width * 4;
+            for (std::uint32_t x = 0; x < still.width; ++x) {
+                destination[x * 3] = source[x * 4 + 2];
+                destination[x * 3 + 1] = source[x * 4 + 1];
+                destination[x * 3 + 2] = source[x * 4];
+            }
+        }
+        return "data:image/bmp;base64," + Base64Encode(bmp);
+    }
+
+    void OnNpcPortrait(const PHANTASM_API::Still* still, void* user)
+    {
+        std::unique_ptr<NpcPortraitRequest> request(static_cast<NpcPortraitRequest*>(user));
+        if (!still || !still->ok || request->generation != g_npcPortraitGeneration || !g_magelight.v4()) return;
+        const auto imageUrl = RgbaToBmpDataUrl(*still);
+        if (imageUrl.empty()) return;
+        const auto json = "{\"formId\":\"" + HexIndex(request->formId, 8) + "\",\"imageUrl\":\"" + imageUrl + "\"}";
+        g_magelight.v4()->InteropCall(request->view, "npcs:portrait", json.c_str());
+    }
+
+    void RequestNpcPortrait(MAGELIGHT_API::ViewId view, RE::FormID formId, std::uint32_t generation)
+    {
+        if (!g_phantasm) return;
+        auto* request = new NpcPortraitRequest{ view, formId, generation };
+        std::uint32_t requestId = 0;
+        constexpr auto hintedSize = offsetof(PHANTASM_API::Interface1, RequestStillHinted) +
+            sizeof(decltype(PHANTASM_API::Interface1::RequestStillHinted));
+        const auto result = g_phantasm->size >= hintedSize
+            ? g_phantasm->RequestStillHinted(g_phantasmClient, formId, 128, 160, PHANTASM_API::Framing::Portrait,
+                "lighting=studio;aim=face;zoom=1.15", &OnNpcPortrait, request, &requestId)
+            : g_phantasm->RequestStill(g_phantasmClient, formId, 128, 160, PHANTASM_API::Framing::Portrait,
+                &OnNpcPortrait, request, &requestId);
+        if (result != PHANTASM_API::Result::Ok) delete request;
     }
 
     float ReadJsonNumber(const char* argument, const char* key)
@@ -142,17 +295,27 @@ namespace
 
     void OnPhantasmEvent(const PHANTASM_API::Event* event, void*)
     {
-        if (!event || event->size < offsetof(PHANTASM_API::Event, key) || event->view != g_previewView) return;
+        if (!event || event->size < offsetof(PHANTASM_API::Event, key)) return;
+        const bool isWardrobePreview = event->view == g_previewView;
+        const bool isNpcPreview = event->view == g_npcPreviewView;
+        if (!isWardrobePreview && !isNpcPreview) return;
         switch (event->kind) {
         case PHANTASM_API::EventKind::Shown:
-            SendPreviewState("shown", event->imageUrl ? event->imageUrl : "");
+            if (isWardrobePreview) SendPreviewState("shown", event->imageUrl ? event->imageUrl : "");
+            else SendNpcPreviewState("shown", event->imageUrl ? event->imageUrl : "");
             break;
         case PHANTASM_API::EventKind::Waiting:
-            SendPreviewState("waiting", {}, event->reason ? event->reason : "busy");
+            if (isWardrobePreview) SendPreviewState("waiting", {}, event->reason ? event->reason : "busy");
+            else SendNpcPreviewState("waiting", {}, event->reason ? event->reason : "busy");
             break;
         case PHANTASM_API::EventKind::Ended:
-            g_previewView = 0;
-            SendPreviewState("ended", {}, event->reason ? event->reason : "unavailable");
+            if (isWardrobePreview) {
+                g_previewView = 0;
+                SendPreviewState("ended", {}, event->reason ? event->reason : "unavailable");
+            } else {
+                g_npcPreviewView = 0;
+                SendNpcPreviewState("ended", {}, event->reason ? event->reason : "unavailable");
+            }
             break;
         default:
             break;
@@ -185,24 +348,39 @@ namespace
 
     RE::Actor* PreviewActor()
     {
-        if (const auto actor = g_previewActor.get(); actor) return actor.get();
+        if (const auto actor = g_previewActor.get(); actor && !actor->IsDeleted() && actor->Is3DLoaded()) {
+            auto location = RE::PlayerCharacter::GetSingleton()->GetPosition();
+            location.x += 5000.0F;
+            location.y += 5000.0F;
+            actor->SetPosition(location, false);
+            actor->EnableAI(false);
+            actor->SetCollision(false);
+            return actor.get();
+        }
+        g_previewActor.reset();
 
         auto* player = RE::PlayerCharacter::GetSingleton();
         auto* data = RE::TESDataHandler::GetSingleton();
         auto* base = data ? data->LookupForm<RE::TESNPC>(kPreviewActorLocalId, kPluginFile) : nullptr;
         if (!player || !data || !base || !player->GetParentCell()) return nullptr;
 
-        // The renderer reads this reference directly. Put it outside the playable area so it never appears in-world.
+        // Keep the renderer actor in the loaded cell but far away horizontally. A vertical offset is resolved by the
+        // movement controller back onto the ground beside the player.
         auto location = player->GetPosition();
-        location.z -= 100000.0F;
+        location.x += 5000.0F;
+        location.y += 5000.0F;
+        g_creatingPreviewActor = true;
         const auto handle = data->CreateReferenceAtLocation(base, location, player->GetAngle(), player->GetParentCell(),
             player->GetWorldspace(), nullptr, nullptr, RE::ObjectRefHandle(), false, true);
+        g_creatingPreviewActor = false;
         auto reference = handle.get();
         auto* actor = reference ? reference->As<RE::Actor>() : nullptr;
         if (!actor) {
             SKSE::log::warn("Could not create the DummyOutfit preview actor");
             return nullptr;
         }
+        // Reapply the off-scene transform without attaching a controller that can move it back into view.
+        actor->SetPosition(location, false);
         actor->EnableAI(false);
         actor->SetCollision(false);
         actor->SetActivationBlocked(true);
@@ -211,81 +389,87 @@ namespace
         return actor;
     }
 
-    void RefreshPreviewModel(void*)
+    bool OpenWardrobePreview(RE::Actor* actor)
     {
-        if (!g_phantasm || !g_previewView) return;
-        if (const auto* actor = PreviewActor()) {
-            g_phantasm->RebuildActor3D(actor->GetFormID(), "sosremake");
-            g_phantasm->Refresh(g_previewView);
-        }
+        if (!g_phantasm || !actor) return false;
+        PHANTASM_API::ViewId view = 0;
+        const auto result = g_phantasm->OpenView(g_phantasmClient, "wardrobe", actor->GetFormID(), 512, 768,
+            PHANTASM_API::Framing::Figure, &view);
+        if (result != PHANTASM_API::Result::Ok) return false;
+        g_previewView = view;
+        g_phantasm->SetHint(view, "pose", "classic");
+        g_phantasm->SetHint(view, "lighting", "studio");
+        g_phantasm->SetHint(view, "floor", "off");
+        g_phantasm->SetHint(view, "backdrop", "transparent");
+        SendPreviewState("opening");
+        return true;
     }
 
     void ApplyPreviewEquipment()
     {
         if (!g_previewView) return;
         auto* actor = PreviewActor();
-        auto* equipManager = RE::ActorEquipManager::GetSingleton();
-        if (!actor || !equipManager) return;
-
-        for (const auto formId : g_appliedPreviewEquipment) {
-            if (auto* armor = RE::TESForm::LookupByID<RE::TESObjectARMO>(formId)) {
-                equipManager->UnequipObject(actor, armor, nullptr, 1, nullptr, false, true, false, true);
-                actor->RemoveItem(armor, 1, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
-            }
-        }
-
-        std::vector<RE::FormID> equipped;
-        for (const auto formId : g_previewEquipment) {
-            auto* armor = RE::TESForm::LookupByID<RE::TESObjectARMO>(formId);
-            if (!armor) continue;
-            actor->AddObjectToContainer(armor, nullptr, 1, nullptr);
-            equipManager->EquipObject(actor, armor, nullptr, 1, nullptr, false, true, false, true);
-            equipped.push_back(formId);
-        }
-        g_appliedPreviewEquipment = std::move(equipped);
-        // EquipObject updates the dummy over the current game frame. Recollect it on the next task,
-        // otherwise a transient hover can refresh Phantasm with the previous equipment.
-        if (g_magelight.v4()->PostGameTask(&RefreshPreviewModel, nullptr) != MAGELIGHT_API::Result::Ok) {
-            RefreshPreviewModel(nullptr);
-        }
+        if (!actor) return;
+        OutfitRuntime::SetPreviewOutfit(actor->GetFormID(), g_previewEquipment);
+        OutfitRuntime::RefreshActor(actor->GetFormID());
+        g_phantasm->CloseView(g_previewView);
+        g_previewView = 0;
+        OpenWardrobePreview(actor);
     }
 
-    void OnPreviewOpen(MAGELIGHT_API::ViewId, const char*, void*)
+    void ProcessPreviewOpen(void*)
     {
         if (g_previewView) return;
         if (!g_phantasm) {
             SendPreviewState("unavailable", {}, "phantasm-not-installed");
             return;
         }
+        g_previewActorInUse = true;
         const auto* actor = PreviewActor();
         if (!actor) {
+            g_previewActorInUse = false;
             SendPreviewState("unavailable", {}, "preview-actor-unavailable");
             SKSE::log::warn("Preview actor {}:{:08X} is unavailable", kPluginFile, kPreviewActorLocalId);
             return;
         }
-        PHANTASM_API::ViewId view = 0;
-        const auto result = g_phantasm->OpenView(g_phantasmClient, "wardrobe", actor->GetFormID(), 512, 768,
-            PHANTASM_API::Framing::Figure, &view);
-        if (result != PHANTASM_API::Result::Ok) {
+        OutfitRuntime::SetPreviewOutfit(actor->GetFormID(), g_previewEquipment);
+        OutfitRuntime::RefreshActor(actor->GetFormID());
+        if (!OpenWardrobePreview(const_cast<RE::Actor*>(actor))) {
+            g_previewActorInUse = false;
             SendPreviewState("unavailable", {}, "open-refused");
-            SKSE::log::warn("Phantasm refused the player preview ({})", static_cast<int>(result));
+            SKSE::log::warn("Phantasm refused the player preview");
             return;
         }
-        g_previewView = view;
-        // The off-scene preview actor has no reliable live animation pose after equipment changes.
-        g_phantasm->SetHint(view, "pose", "classic");
-        g_phantasm->SetHint(view, "lighting", "studio");
-        g_phantasm->SetHint(view, "floor", "off");
-        g_phantasm->SetHint(view, "backdrop", "transparent");
-        ApplyPreviewEquipment();
-        SendPreviewState("opening");
+    }
+
+    void OnPreviewOpen(MAGELIGHT_API::ViewId, const char*, void*)
+    {
+        SKSE::GetTaskInterface()->AddUITask([] { ProcessPreviewOpen(nullptr); });
     }
 
     void ClosePreview()
     {
         if (g_phantasm && g_previewView) g_phantasm->CloseView(g_previewView);
         g_previewView = 0;
+        if (const auto actor = g_previewActor.get(); actor) {
+            auto location = RE::PlayerCharacter::GetSingleton()->GetPosition();
+            location.x += 5000.0F;
+            location.y += 5000.0F;
+            actor->SetPosition(location, false);
+            actor->EnableAI(false);
+            actor->SetCollision(false);
+            OutfitRuntime::ClearPreviewOutfit(actor->GetFormID());
+            OutfitRuntime::RefreshActor(actor->GetFormID());
+        }
+        g_previewActorInUse = false;
         SendPreviewState("idle");
+    }
+
+    void CloseNpcPreview()
+    {
+        if (g_phantasm && g_npcPreviewView) g_phantasm->CloseView(g_npcPreviewView);
+        g_npcPreviewView = 0;
+        SendNpcPreviewState("idle");
     }
 
     void OnPreviewClose(MAGELIGHT_API::ViewId, const char*, void*)
@@ -296,6 +480,7 @@ namespace
     void OnWardrobeClose(MAGELIGHT_API::ViewId, const char*, void*)
     {
         ClosePreview();
+        CloseNpcPreview();
         if (g_wardrobeView && g_magelight.v4()) {
             auto* ui = g_magelight.v4();
             if (ui->GetUIModeOwner() == g_magelight.id()) ui->ReleaseUIMode(g_magelight.id());
@@ -306,6 +491,7 @@ namespace
     void OnWardrobeHidden(MAGELIGHT_API::ViewId)
     {
         ClosePreview();
+        CloseNpcPreview();
     }
 
     void OnPreviewOrbit(MAGELIGHT_API::ViewId, const char* argument, void*)
@@ -316,8 +502,11 @@ namespace
 
     void OnPreviewSetItems(MAGELIGHT_API::ViewId, const char* argument, void*)
     {
-        g_previewEquipment = ReadPreviewItems(argument);
-        ApplyPreviewEquipment();
+        auto items = ReadPreviewItems(argument);
+        SKSE::GetTaskInterface()->AddUITask([items = std::move(items)]() mutable {
+            g_previewEquipment = std::move(items);
+            ApplyPreviewEquipment();
+        });
     }
 
     std::string HexIndex(std::uint32_t value, int width)
@@ -410,9 +599,40 @@ namespace
 
     nlohmann::json ValidateOutfits(const nlohmann::json& input)
     {
-        nlohmann::json output = { { "outfits", nlohmann::json::array() }, { "hoverPreview", false } };
-        if (!input.is_object() || !input.contains("outfits") || !input["outfits"].is_array()) return output;
+        nlohmann::json output = {
+            { "outfits", nlohmann::json::array() },
+            { "hoverPreview", false },
+            { "managedNpcs", nlohmann::json::array() }
+        };
+        if (!input.is_object()) return output;
         if (input.contains("hoverPreview") && input["hoverPreview"].is_boolean()) output["hoverPreview"] = input["hoverPreview"];
+        std::unordered_set<std::string> npcIds;
+        const auto managedNpcs = input.value("managedNpcs", nlohmann::json::array());
+        if (managedNpcs.is_array()) for (const auto& sourceNpc : managedNpcs) {
+            if (!sourceNpc.is_object() || !sourceNpc.value("formId", nlohmann::json{}).is_string()) continue;
+            const auto formId = sourceNpc["formId"].get<std::string>();
+            RE::FormID parsedId{};
+            const auto parsed = std::from_chars(formId.data(), formId.data() + formId.size(), parsedId, 16);
+            if (parsed.ec != std::errc{} || parsed.ptr != formId.data() + formId.size() || !npcIds.insert(formId).second || output["managedNpcs"].size() >= 500) continue;
+            const bool enabled = !sourceNpc.contains("enabled") || !sourceNpc["enabled"].is_boolean() || sourceNpc["enabled"].get<bool>();
+            nlohmann::json npc = {
+                { "formId", formId },
+                { "baseId", sourceNpc.value("baseId", "") },
+                { "name", sourceNpc.value("name", "Unnamed NPC") },
+                { "enabled", enabled }
+            };
+            for (const auto context : { "world", "town", "cities", "dungeons", "combat" }) {
+                nlohmann::json assignment = { { "outfit", "" }, { "variant", "" } };
+                if (sourceNpc.contains(context) && sourceNpc[context].is_object()) {
+                    const auto& sourceAssignment = sourceNpc[context];
+                    if (sourceAssignment.contains("outfit") && sourceAssignment["outfit"].is_string()) assignment["outfit"] = sourceAssignment["outfit"];
+                    if (sourceAssignment.contains("variant") && sourceAssignment["variant"].is_string()) assignment["variant"] = sourceAssignment["variant"];
+                }
+                npc[context] = std::move(assignment);
+            }
+            output["managedNpcs"].push_back(std::move(npc));
+        }
+        if (!input.contains("outfits") || !input["outfits"].is_array()) return output;
         std::unordered_set<std::string> outfitNames;
         for (const auto& sourceOutfit : input["outfits"]) {
             if (!sourceOutfit.is_object() || !sourceOutfit.value("name", nlohmann::json{}).is_string()) continue;
@@ -466,6 +686,27 @@ namespace
         std::filesystem::remove(temporary, error);
     }
 
+    void MigrateManagedNpcs()
+    {
+        std::ifstream stream(ManagedNpcsFile(), std::ios::binary);
+        if (!stream) return;
+        try {
+            const auto parsed = nlohmann::json::parse(stream);
+            if (parsed.is_array() && g_outfits["managedNpcs"].empty()) {
+                auto combined = g_outfits;
+                combined["managedNpcs"] = parsed;
+                g_outfits = ValidateOutfits(combined);
+                SaveOutfits();
+                stream.close();
+                std::error_code error;
+                std::filesystem::remove(ManagedNpcsFile(), error);
+                SKSE::log::info("Migrated {} managed NPC(s) into outfits.json", g_outfits["managedNpcs"].size());
+            }
+        } catch (const nlohmann::json::exception& error) {
+            SKSE::log::warn("Ignoring invalid managed NPC JSON: {}", error.what());
+        }
+    }
+
     void LoadOutfits()
     {
         std::ifstream stream(OutfitFile(), std::ios::binary);
@@ -483,6 +724,22 @@ namespace
         if (view && g_magelight.v4()) g_magelight.v4()->InteropCall(view, "outfits:state", g_outfits.dump().c_str());
     }
 
+    void ProcessRuntimeConfig(void* user)
+    {
+        std::unique_ptr<RuntimeConfigRequest> request(static_cast<RuntimeConfigRequest*>(user));
+        OutfitRuntime::Configure(request->config);
+        OutfitRuntime::RefreshAll();
+    }
+
+    void QueueRuntimeConfig()
+    {
+        auto* request = new RuntimeConfigRequest{ g_outfits };
+        if (!g_magelight.v4() || g_magelight.v4()->PostGameTask(&ProcessRuntimeConfig, request) != MAGELIGHT_API::Result::Ok) {
+            delete request;
+            SKSE::log::error("Could not schedule visual outfit refresh");
+        }
+    }
+
     void OnOutfitsRequested(MAGELIGHT_API::ViewId view, const char*, void*) { SendOutfits(view); }
 
     void OnOutfitsSaved(MAGELIGHT_API::ViewId view, const char* argument, void*)
@@ -493,8 +750,366 @@ namespace
             g_outfits = ValidateOutfits(parsed);
             SaveOutfits();
             SendOutfits(view);
+            QueueRuntimeConfig();
         } catch (const nlohmann::json::exception&) {
             SKSE::log::warn("Ignoring invalid outfit update from UI");
+        }
+    }
+
+    nlohmann::json AttributeJson(RE::ActorValueOwner& owner, RE::ActorValue value)
+    {
+        const auto current = (std::max)(0.0F, owner.GetActorValue(value));
+        const auto maximum = (std::max)(current, owner.GetPermanentActorValue(value));
+        return { { "current", static_cast<int>(std::lround(current)) }, { "maximum", static_cast<int>(std::lround(maximum)) } };
+    }
+
+    nlohmann::json NearbyNpcJson(RE::Actor& actor, float distanceMeters)
+    {
+        const auto* base = actor.GetActorBase();
+        const auto* race = actor.GetRace();
+        auto* owner = actor.AsActorValueOwner();
+        const auto name = actor.GetDisplayFullName();
+        nlohmann::json npc = {
+            { "formId", HexIndex(actor.GetFormID(), 8) },
+            { "baseId", base ? HexIndex(base->GetFormID(), 8) : "" },
+            { "name", name && name[0] ? name : "Unnamed NPC" },
+            { "title", "Nearby NPC" },
+            { "distance", std::round(distanceMeters * 10.0F) / 10.0F },
+            { "race", race ? race->GetFullName() : "Unknown" },
+            { "gender", base && static_cast<std::underlying_type_t<RE::SEX>>(base->GetSex()) == 1 ? "Female" : "Male" },
+            { "level", actor.GetLevel() },
+            { "className", "NPC" },
+            { "faction", "Unknown" }
+        };
+        if (owner) {
+            npc["health"] = AttributeJson(*owner, RE::ActorValue::kHealth);
+            npc["stamina"] = AttributeJson(*owner, RE::ActorValue::kStamina);
+            npc["magicka"] = AttributeJson(*owner, RE::ActorValue::kMagicka);
+            npc["skills"] = nlohmann::json::array({
+                { { "name", "One-Handed" }, { "value", static_cast<int>(std::lround(owner->GetActorValue(RE::ActorValue::kOneHanded))) } },
+                { { "name", "Two-Handed" }, { "value", static_cast<int>(std::lround(owner->GetActorValue(RE::ActorValue::kTwoHanded))) } },
+                { { "name", "Archery" }, { "value", static_cast<int>(std::lround(owner->GetActorValue(RE::ActorValue::kArchery))) } },
+                { { "name", "Sneak" }, { "value", static_cast<int>(std::lround(owner->GetActorValue(RE::ActorValue::kSneak))) } },
+                { { "name", "Speech" }, { "value", static_cast<int>(std::lround(owner->GetActorValue(RE::ActorValue::kSpeech))) } }
+            });
+        }
+        return npc;
+    }
+
+    bool IsPreviewDummy(const RE::Actor& actor)
+    {
+        const auto* base = actor.GetActorBase();
+        const auto* source = base ? base->GetFile(0) : nullptr;
+        return source && _stricmp(source->GetFilename().data(), kPluginFile.data()) == 0 &&
+            base->GetLocalFormID() == kPreviewActorLocalId;
+    }
+
+    void RemoveStalePreviewDummies()
+    {
+        auto* processLists = RE::ProcessLists::GetSingleton();
+        if (!processLists) return;
+        RE::ActorHandle reusable;
+        processLists->ForAllActors([&](RE::Actor* actor) {
+            if (actor && IsPreviewDummy(*actor)) {
+                actor->EnableAI(false);
+                actor->SetCollision(false);
+                actor->Disable();
+                if (!actor->IsDeleted() && !reusable) reusable = actor->CreateRefHandle();
+                SKSE::log::info("Disabled stale DummyOutfit reference {:08X}", actor->GetFormID());
+            }
+            return RE::BSContainer::ForEachResult::kContinue;
+        });
+        g_previewActor = reusable;
+    }
+
+    class PreviewDummyCleanupSink final : public RE::BSTEventSink<RE::TESCellAttachDetachEvent>
+    {
+    public:
+        RE::BSEventNotifyControl ProcessEvent(const RE::TESCellAttachDetachEvent* event, RE::BSTEventSource<RE::TESCellAttachDetachEvent>*) override
+        {
+            if (!event || !event->attached || !event->reference || g_creatingPreviewActor || g_previewActorInUse) return RE::BSEventNotifyControl::kContinue;
+            auto* actor = event->reference->As<RE::Actor>();
+            if (!actor || !IsPreviewDummy(*actor)) return RE::BSEventNotifyControl::kContinue;
+            actor->EnableAI(false);
+            actor->SetCollision(false);
+            actor->Disable();
+            if (!actor->IsDeleted() && !g_previewActor) g_previewActor = actor->CreateRefHandle();
+            SKSE::log::info("Disabled attached stale DummyOutfit reference {:08X}", actor->GetFormID());
+            return RE::BSEventNotifyControl::kContinue;
+        }
+    } g_previewDummyCleanupSink;
+
+    void RegisterPreviewDummyCleanup()
+    {
+        if (auto* source = RE::ScriptEventSourceHolder::GetSingleton()) {
+            source->AddEventSink<RE::TESCellAttachDetachEvent>(&g_previewDummyCleanupSink);
+        }
+    }
+
+    bool UsesCharacterSkeleton(const RE::TESRace& race)
+    {
+        for (const auto& model : race.skeletonModels) {
+            const auto* path = model.GetModel();
+            if (!path || !path[0]) continue;
+            std::string normalized(path);
+            std::ranges::transform(normalized, normalized.begin(), [](unsigned char value) {
+                return static_cast<char>(std::tolower(value));
+            });
+            std::ranges::replace(normalized, '/', '\\');
+            if (normalized.contains("actors\\character\\")) return true;
+        }
+        return false;
+    }
+
+    bool IsHumanoidRace(const RE::TESRace* race, std::uint32_t depth = 0)
+    {
+        if (!race || depth >= 8) return false;
+        const auto& flags = race->data.flags;
+        if (flags.all(RE::RACE_DATA::Flag::kPlayable)) return true;
+        const bool hasFace = flags.all(RE::RACE_DATA::Flag::kFaceGenHead);
+        const bool hasNpcCapabilities = flags.any(
+            RE::RACE_DATA::Flag::kAllowPCDialogue,
+            RE::RACE_DATA::Flag::kCanPickupItems,
+            RE::RACE_DATA::Flag::kCanDualWield);
+        if (hasFace && (UsesCharacterSkeleton(*race) || hasNpcCapabilities)) return true;
+        return IsHumanoidRace(race->armorParentRace, depth + 1) || IsHumanoidRace(race->morphRace, depth + 1);
+    }
+
+    void ProcessNearbyNpcsRequest(void* user)
+    {
+        std::unique_ptr<NearbyNpcsRequest> request(static_cast<NearbyNpcsRequest*>(user));
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        auto* processLists = RE::ProcessLists::GetSingleton();
+        std::vector<nlohmann::json> nearbyNpcs;
+        std::vector<RE::FormID> portraitActors;
+        const auto portraitGeneration = ++g_npcPortraitGeneration;
+        if (player && processLists) {
+            const auto playerPosition = player->GetPosition();
+            constexpr float kGameUnitsPerMeter = 70.0F;
+            processLists->ForAllActors([&](RE::Actor* actor) {
+                if (!actor || actor == player || actor->IsDead() || !IsHumanoidRace(actor->GetRace()) || !actor->GetActorBase() || IsPreviewDummy(*actor)) return RE::BSContainer::ForEachResult::kContinue;
+                const auto distanceMeters = actor->GetPosition().GetDistance(playerPosition) / kGameUnitsPerMeter;
+                if (distanceMeters > request->radiusMeters) return RE::BSContainer::ForEachResult::kContinue;
+                nearbyNpcs.push_back(NearbyNpcJson(*actor, distanceMeters));
+                portraitActors.push_back(actor->GetFormID());
+                return nearbyNpcs.size() >= 50 ? RE::BSContainer::ForEachResult::kStop : RE::BSContainer::ForEachResult::kContinue;
+            });
+            std::ranges::sort(nearbyNpcs, {}, [](const nlohmann::json& npc) { return npc["distance"].get<float>(); });
+        }
+        nlohmann::json npcs = nearbyNpcs;
+        if (g_magelight.v4()) g_magelight.v4()->InteropCall(request->view, "npcs:nearby", npcs.dump().c_str());
+        constexpr std::size_t kMaxNpcPortraits = 20;
+        for (std::size_t index = 0; index < portraitActors.size() && index < kMaxNpcPortraits; ++index) {
+            RequestNpcPortrait(request->view, portraitActors[index], portraitGeneration);
+        }
+        SKSE::log::info("Sent {} nearby NPC(s) within {:.0f} meters", npcs.size(), request->radiusMeters);
+    }
+
+    void ProcessAddNpcRequest(void* user)
+    {
+        std::unique_ptr<AddNpcRequest> request(static_cast<AddNpcRequest*>(user));
+        auto* form = RE::TESForm::LookupByID(request->formId);
+        auto* actor = form ? form->As<RE::Actor>() : nullptr;
+        if (!actor || !actor->GetActorBase()) {
+            SKSE::log::warn("Could not add NPC {:08X}: actor reference is unavailable", request->formId);
+            return;
+        }
+        auto& managedNpcs = g_outfits["managedNpcs"];
+        const auto exists = std::ranges::any_of(managedNpcs, [&](const nlohmann::json& npc) {
+            return npc.value("formId", "") == HexIndex(request->formId, 8);
+        });
+        if (!exists) {
+            const auto* name = actor->GetDisplayFullName();
+            managedNpcs.push_back({
+                { "formId", HexIndex(request->formId, 8) },
+                { "baseId", HexIndex(actor->GetActorBase()->GetFormID(), 8) },
+                { "name", name && name[0] ? name : "Unnamed NPC" },
+                { "enabled", true },
+                { "world", { { "outfit", "" }, { "variant", "" } } },
+                { "town", { { "outfit", "" }, { "variant", "" } } },
+                { "cities", { { "outfit", "" }, { "variant", "" } } },
+                { "dungeons", { { "outfit", "" }, { "variant", "" } } },
+                { "combat", { { "outfit", "" }, { "variant", "" } } }
+            });
+            SaveOutfits();
+            SendOutfits(request->view);
+            OutfitRuntime::Configure(g_outfits);
+            OutfitRuntime::RefreshAll();
+            SKSE::log::info("Added NPC {:08X} to managed NPCs", request->formId);
+        }
+    }
+
+    void ProcessRemoveNpcRequest(void* user)
+    {
+        std::unique_ptr<AddNpcRequest> request(static_cast<AddNpcRequest*>(user));
+        auto& managedNpcs = g_outfits["managedNpcs"];
+        const auto formId = HexIndex(request->formId, 8);
+        for (auto iterator = managedNpcs.begin(); iterator != managedNpcs.end(); ++iterator) {
+            if (iterator->value("formId", "") != formId) continue;
+            const auto name = iterator->value("name", "Unnamed NPC");
+            managedNpcs.erase(iterator);
+            SaveOutfits();
+            SendOutfits(request->view);
+            OutfitRuntime::Configure(g_outfits);
+            OutfitRuntime::RefreshAll();
+            SKSE::log::info("Removed NPC '{}' ({}) from managed NPCs", name, formId);
+            return;
+        }
+        SendOutfits(request->view);
+    }
+
+    bool HasOutfitVariant(std::string_view outfitName, std::string_view variantName)
+    {
+        for (const auto& outfit : g_outfits["outfits"]) {
+            if (outfit.value("name", "") != outfitName) continue;
+            for (const auto& variant : outfit["variants"]) {
+                if (variant.value("name", "") == variantName) return true;
+            }
+        }
+        return false;
+    }
+
+    void ProcessUpdateNpcRequest(void* user)
+    {
+        std::unique_ptr<NpcUpdateRequest> request(static_cast<NpcUpdateRequest*>(user));
+        const auto formId = HexIndex(request->formId, 8);
+        for (auto& npc : g_outfits["managedNpcs"]) {
+            if (npc.value("formId", "") != formId) continue;
+            if (request->hasEnabled) npc["enabled"] = request->enabled;
+            if (request->hasAssignment && HasOutfitVariant(request->outfit, request->variant)) {
+                npc[request->context] = { { "outfit", request->outfit }, { "variant", request->variant } };
+            }
+            SaveOutfits();
+            SendOutfits(request->view);
+            OutfitRuntime::Configure(g_outfits);
+            OutfitRuntime::RefreshAll();
+            return;
+        }
+    }
+
+    void ProcessNpcPreviewRequest(void* user)
+    {
+        std::unique_ptr<NpcPreviewRequest> request(static_cast<NpcPreviewRequest*>(user));
+        auto* form = RE::TESForm::LookupByID(request->formId);
+        auto* actor = form ? form->As<RE::Actor>() : nullptr;
+        if (!g_phantasm || !actor || IsPreviewDummy(*actor)) {
+            SendNpcPreviewState("unavailable", {}, "actor-unavailable");
+            return;
+        }
+        PHANTASM_API::ViewId view = 0;
+        const auto result = g_phantasm->OpenView(g_phantasmClient, "nearby-npc", actor->GetFormID(), 512, 768,
+            PHANTASM_API::Framing::Figure, &view);
+        if (result != PHANTASM_API::Result::Ok) {
+            SendNpcPreviewState("unavailable", {}, "open-refused");
+            SKSE::log::warn("Phantasm refused the NPC preview ({})", static_cast<int>(result));
+            return;
+        }
+        g_npcPreviewView = view;
+        g_phantasm->SetHint(view, "pose", "classic");
+        g_phantasm->SetHint(view, "lighting", "studio");
+        g_phantasm->SetHint(view, "floor", "off");
+        g_phantasm->SetHint(view, "backdrop", "transparent");
+        SendNpcPreviewState("opening");
+    }
+
+    void OnNearbyNpcsRequested(MAGELIGHT_API::ViewId view, const char* argument, void*)
+    {
+        const auto radius = std::clamp(ReadJsonNumber(argument, "radius"), 1.0F, 60.0F);
+        auto* request = new NearbyNpcsRequest{ view, radius > 0.0F ? radius : 15.0F };
+        if (g_magelight.v4()->PostGameTask(&ProcessNearbyNpcsRequest, request) != MAGELIGHT_API::Result::Ok) {
+            delete request;
+            SKSE::log::error("Could not schedule nearby NPC scan");
+        }
+    }
+
+    bool ReadRequestedFormId(const char* argument, RE::FormID& formId)
+    {
+        const auto text = argument ? std::string_view(argument) : std::string_view{};
+        const auto marker = text.find("\"formId\"");
+        const auto colon = marker == std::string_view::npos ? std::string_view::npos : text.find(':', marker);
+        const auto begin = colon == std::string_view::npos ? std::string_view::npos : text.find('"', colon);
+        const auto end = begin == std::string_view::npos ? std::string_view::npos : text.find('"', begin + 1);
+        std::uint32_t value = 0;
+        if (end == std::string_view::npos || std::from_chars(text.data() + begin + 1, text.data() + end, value, 16).ec != std::errc{}) return false;
+        formId = value;
+        return true;
+    }
+
+    void OnNpcPreviewOpened(MAGELIGHT_API::ViewId view, const char* argument, void*)
+    {
+        RE::FormID formId = 0;
+        if (!ReadRequestedFormId(argument, formId)) {
+            SendNpcPreviewState("unavailable", {}, "invalid-actor");
+            return;
+        }
+        auto* request = new NpcPreviewRequest{ view, formId };
+        if (g_magelight.v4()->PostGameTask(&ProcessNpcPreviewRequest, request) != MAGELIGHT_API::Result::Ok) {
+            delete request;
+            SendNpcPreviewState("unavailable", {}, "request-failed");
+        }
+    }
+
+    void OnNpcPreviewClosed(MAGELIGHT_API::ViewId, const char*, void*) { CloseNpcPreview(); }
+
+    void OnNpcAdded(MAGELIGHT_API::ViewId view, const char* argument, void*)
+    {
+        RE::FormID formId = 0;
+        if (!ReadRequestedFormId(argument, formId)) {
+            SKSE::log::warn("Ignoring invalid NPC add request");
+            return;
+        }
+        auto* request = new AddNpcRequest{ view, formId };
+        if (g_magelight.v4()->PostGameTask(&ProcessAddNpcRequest, request) != MAGELIGHT_API::Result::Ok) {
+            delete request;
+            SKSE::log::error("Could not schedule NPC add request");
+        }
+    }
+
+    void OnNpcRemoved(MAGELIGHT_API::ViewId view, const char* argument, void*)
+    {
+        RE::FormID formId = 0;
+        if (!ReadRequestedFormId(argument, formId)) {
+            SKSE::log::warn("Ignoring invalid NPC remove request");
+            return;
+        }
+        auto* request = new AddNpcRequest{ view, formId };
+        if (g_magelight.v4()->PostGameTask(&ProcessRemoveNpcRequest, request) != MAGELIGHT_API::Result::Ok) {
+            delete request;
+            SKSE::log::error("Could not schedule NPC remove request");
+        }
+    }
+
+    void OnNpcUpdated(MAGELIGHT_API::ViewId view, const char* argument, void*)
+    {
+        RE::FormID formId = 0;
+        const auto parsed = nlohmann::json::parse(argument ? argument : "", nullptr, false);
+        if (!ReadRequestedFormId(argument, formId) || parsed.is_discarded() || !parsed.is_object()) {
+            SKSE::log::warn("Ignoring invalid NPC update request");
+            return;
+        }
+        auto* request = new NpcUpdateRequest{ view, formId };
+        if (parsed.contains("enabled") && parsed["enabled"].is_boolean()) {
+            request->hasEnabled = true;
+            request->enabled = parsed["enabled"].get<bool>();
+        }
+        for (const auto context : { "world", "town", "cities", "dungeons", "combat" }) {
+            if (!parsed.contains(context) || !parsed[context].is_object()) continue;
+            const auto& assignment = parsed[context];
+            if (assignment.contains("outfit") && assignment["outfit"].is_string() && assignment.contains("variant") && assignment["variant"].is_string()) {
+                request->hasAssignment = true;
+                request->context = context;
+                request->outfit = assignment["outfit"].get<std::string>();
+                request->variant = assignment["variant"].get<std::string>();
+                break;
+            }
+        }
+        if (!request->hasEnabled && !request->hasAssignment) {
+            delete request;
+            return;
+        }
+        if (g_magelight.v4()->PostGameTask(&ProcessUpdateNpcRequest, request) != MAGELIGHT_API::Result::Ok) {
+            delete request;
+            SKSE::log::error("Could not schedule NPC update request");
         }
     }
 
@@ -606,6 +1221,12 @@ namespace
     void InitializeMagelight()
     {
         LoadOutfits();
+        MigrateManagedNpcs();
+        RemoveStalePreviewDummies();
+        RegisterPreviewDummyCleanup();
+        OutfitRuntime::Configure(g_outfits);
+        OutfitRuntime::InitializeEvents();
+        OutfitRuntime::RefreshAll();
         const auto plugins = GetLoadedPlugins();
         g_pluginsJson = SerializePlugins(plugins);
         SKSE::log::info("Found {} loaded plugins", plugins.size());
@@ -624,6 +1245,12 @@ namespace
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "plugins:select", &OnPluginSelected, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "outfits:request", &OnOutfitsRequested, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "outfits:save", &OnOutfitsSaved, nullptr);
+        g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "npcs:request", &OnNearbyNpcsRequested, nullptr);
+        g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "npcs:add", &OnNpcAdded, nullptr);
+        g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "npcs:remove", &OnNpcRemoved, nullptr);
+        g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "npcs:update", &OnNpcUpdated, nullptr);
+        g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "npcs:preview-open", &OnNpcPreviewOpened, nullptr);
+        g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "npcs:preview-close", &OnNpcPreviewClosed, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "preview:open", &OnPreviewOpen, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "preview:close", &OnPreviewClose, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "preview:orbit", &OnPreviewOrbit, nullptr);
@@ -638,7 +1265,14 @@ namespace
 
     void OnSKSEMessage(SKSE::MessagingInterface::Message* message)
     {
-        if (message && message->type == SKSE::MessagingInterface::kDataLoaded) InitializeMagelight();
+        if (!message) return;
+        if (message->type == SKSE::MessagingInterface::kDataLoaded) {
+            InitializeMagelight();
+        } else if (message->type == SKSE::MessagingInterface::kPostLoadGame || message->type == SKSE::MessagingInterface::kNewGame) {
+            RemoveStalePreviewDummies();
+            OutfitRuntime::Configure(g_outfits);
+            OutfitRuntime::RefreshAll();
+        }
     }
 }
 
@@ -652,6 +1286,7 @@ SKSEPluginInfo(
 SKSEPluginLoad(const SKSE::LoadInterface* skse)
 {
     SKSE::Init(skse);
+    OutfitRuntime::InstallHooks();
     SKSE::GetMessagingInterface()->RegisterListener(OnSKSEMessage);
     return true;
 }

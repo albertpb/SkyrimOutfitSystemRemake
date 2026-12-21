@@ -1,8 +1,15 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Check, ChevronDown, Search } from "lucide-react";
 
+export interface SkyrimSelectOption {
+  value: string;
+  label: string;
+  disabled?: boolean;
+  indent?: boolean;
+}
+
 interface SkyrimSelectProps {
-  options: string[];
+  options: Array<string | SkyrimSelectOption>;
   initialValue?: string;
   value?: string;
   placeholder?: string;
@@ -18,7 +25,9 @@ export function SkyrimSelect({ options, initialValue, value: controlledValue, pl
   const containerRef = useRef<HTMLDivElement>(null);
   const suppressToggleUntilRef = useRef(0);
   const value = controlledValue ?? internalValue;
-  const filteredOptions = options.filter((option) => option.toLowerCase().includes(query.trim().toLowerCase()));
+  const normalizedOptions = options.map((option) => typeof option === "string" ? { value: option, label: option } : option);
+  const filteredOptions = normalizedOptions.filter((option) => option.label.toLowerCase().includes(query.trim().toLowerCase()));
+  const selectedLabel = normalizedOptions.find((option) => option.value === value)?.label ?? value;
 
   useEffect(() => {
     const closeOnOutsideClick = (event: MouseEvent) => {
@@ -53,7 +62,7 @@ export function SkyrimSelect({ options, initialValue, value: controlledValue, pl
   return (
     <div className="skyrim-dropdown" ref={containerRef}>
       <button className={`skyrim-dropdown-trigger ${open ? "is-open" : ""}`} type="button" aria-haspopup="listbox" aria-expanded={open} onClick={toggle} onKeyDown={onKeyDown}>
-        <span className={!value ? "text-parchment/50" : ""}>{value || placeholder || "Select an option"}</span>
+        <span className={!value ? "text-parchment/50" : ""}>{selectedLabel || placeholder || "Select an option"}</span>
         <ChevronDown className={open ? "rotate-180" : ""} size={20} />
       </button>
       {open && (
@@ -65,9 +74,9 @@ export function SkyrimSelect({ options, initialValue, value: controlledValue, pl
             </label>
           )}
           {filteredOptions.map((option) => (
-            <button className={`skyrim-dropdown-option ${option === value ? "selected" : ""}`} type="button" role="option" aria-selected={option === value} key={option} onClick={(event) => { event.stopPropagation(); select(option); }}>
-              <span>{option}</span>
-              {option === value && <Check size={18} />}
+            <button className={`skyrim-dropdown-option ${option.value === value ? "selected" : ""} ${option.disabled ? "group-label" : ""} ${option.indent ? "indented" : ""}`} type="button" role="option" aria-selected={option.value === value} disabled={option.disabled} key={option.value} onClick={(event) => { event.stopPropagation(); if (!option.disabled) select(option.value); }}>
+              <span>{option.label}</span>
+              {option.value === value && <Check size={18} />}
             </button>
           ))}
           {!filteredOptions.length && <p className="skyrim-dropdown-empty">No matching options</p>}

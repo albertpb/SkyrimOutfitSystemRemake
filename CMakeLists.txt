@@ -5,7 +5,7 @@ project(SkyrimOutfitSystemRemake VERSION 0.1.0 LANGUAGES CXX)
 # Match the static vcpkg triplet so the plugin remains a single DLL.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
-set(SKSE_SUPPORT_XBYAK OFF CACHE BOOL "Enable CommonLib trampoline support")
+set(SKSE_SUPPORT_XBYAK ON CACHE BOOL "Enable CommonLib trampoline support" FORCE)
 set(ENABLE_SKYRIM_SE ON CACHE BOOL "Support Skyrim Special Edition")
 set(ENABLE_SKYRIM_AE ON CACHE BOOL "Support Skyrim Anniversary Edition")
 set(ENABLE_SKYRIM_VR OFF CACHE BOOL "Do not support Skyrim VR")
@@ -13,7 +13,7 @@ set(BUILD_TESTS OFF CACHE BOOL "Do not build CommonLib tests")
 
 add_subdirectory(external/CommonLibSSE-NG)
 
-add_library(${PROJECT_NAME} SHARED src/main.cpp)
+add_library(${PROJECT_NAME} SHARED src/main.cpp src/OutfitRuntime.cpp)
 
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
 target_include_directories(${PROJECT_NAME} PRIVATE
@@ -30,6 +30,21 @@ add_custom_target(BuildWardrobeUI
     COMMAND ${NPM_EXECUTABLE} run build
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/ui/frontend"
     COMMENT "Building Magelight React interface"
+)
+
+add_custom_target(DeployWardrobeUI
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+        "${CMAKE_SOURCE_DIR}/dist/Data/Magelight/SkyrimOutfitSystemRemake"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_SOURCE_DIR}/ui/manifest.json"
+        "${CMAKE_SOURCE_DIR}/dist/Data/Magelight/SkyrimOutfitSystemRemake/manifest.json"
+    COMMAND ${CMAKE_COMMAND} -E remove_directory
+        "${CMAKE_SOURCE_DIR}/dist/Data/Magelight/SkyrimOutfitSystemRemake/views"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${CMAKE_SOURCE_DIR}/ui/frontend/views"
+        "${CMAKE_SOURCE_DIR}/dist/Data/Magelight/SkyrimOutfitSystemRemake/views"
+    DEPENDS BuildWardrobeUI
+    COMMENT "Deploying Magelight React interface"
 )
 
 add_dependencies(${PROJECT_NAME} BuildWardrobeUI)

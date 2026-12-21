@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useChannel, useSend } from "@magelight/react";
 import { OptionsPanel } from "./components/OptionsPanel";
-import { PlaceholderPanel } from "./components/PlaceholderPanel";
+import { AddNpcsPanel, type NearbyNpc } from "./components/AddNpcsPanel";
+import { ManagedNpcsPanel, type ManagedNpc } from "./components/ManagedNpcsPanel";
 import { Sidebar } from "./components/Sidebar";
 import { TextInputModal } from "./components/TextInputModal";
 import type { Screen } from "./components/types";
@@ -20,7 +21,7 @@ interface PreviewPayload {
 
 interface StoredVariant { name: string; items: ArmorInfo[]; }
 interface StoredOutfit { name: string; variants: StoredVariant[]; }
-interface StoredWardrobes { outfits: StoredOutfit[]; hoverPreview: boolean; }
+interface StoredWardrobes { outfits: StoredOutfit[]; hoverPreview: boolean; managedNpcs: ManagedNpc[]; }
 
 export function App() {
   const send = useSend();
@@ -28,6 +29,7 @@ export function App() {
   const armorList = useChannel<ArmorListPayload>("items:list", { plugin: "", items: [] });
   const preview = useChannel<PreviewPayload>("preview:state", { state: "idle" });
   const storedWardrobes = useChannel<StoredWardrobes | null>("outfits:state", null);
+  const nearbyNpcs = useChannel<NearbyNpc[]>("npcs:nearby", []);
   const [screen, setScreen] = useState<Screen>("wardrobes");
   const [enabled, setEnabled] = useState(true);
   const [query, setQuery] = useState("");
@@ -42,9 +44,11 @@ export function App() {
   const [hoveredItem, setHoveredItem] = useState<ArmorInfo | null>(null);
   const [hoverPreview, setHoverPreview] = useState(false);
   const [wardrobesLoaded, setWardrobesLoaded] = useState(false);
+  const [managedNpcs, setManagedNpcs] = useState<ManagedNpc[]>([]);
 
   useEffect(() => send("plugins:request"), [send]);
   useEffect(() => send("outfits:request"), [send]);
+  useEffect(() => send("npcs:request", { radius: 15 }), [send]);
   useEffect(() => {
     if (!storedWardrobes || wardrobesLoaded) return;
     const nextVariants: Record<string, string[]> = {};
@@ -57,8 +61,14 @@ export function App() {
     setOutfitVariants(nextVariants);
     setVariantItems(nextItems);
     setHoverPreview(storedWardrobes.hoverPreview);
+    setManagedNpcs(storedWardrobes.managedNpcs ?? []);
     setWardrobesLoaded(true);
   }, [storedWardrobes, wardrobesLoaded]);
+  useEffect(() => {
+    if (!storedWardrobes) return;
+    const incoming = storedWardrobes.managedNpcs ?? [];
+    setManagedNpcs((current) => JSON.stringify(current) === JSON.stringify(incoming) ? current : incoming);
+  }, [storedWardrobes]);
   useEffect(() => {
     send("preview:open");
     return () => send("preview:close");
@@ -96,12 +106,13 @@ export function App() {
     if (!wardrobesLoaded) return;
     send("outfits:save", {
       hoverPreview,
+      managedNpcs,
       outfits: outfits.map((name) => ({
         name,
         variants: (outfitVariants[name] ?? ["Default"]).map((variant) => ({ name: variant, items: variantItems[variantKey(name, variant)] ?? [] }))
       }))
     });
-  }, [send, wardrobesLoaded, hoverPreview, outfits, outfitVariants, variantItems]);
+  }, [send, wardrobesLoaded, hoverPreview, managedNpcs, outfits, outfitVariants, variantItems]);
 
   const addItem = (item: ArmorInfo) => {
     if (!selectedOutfit || !selectedVariant) return;
@@ -180,11 +191,12 @@ export function App() {
         <div className="ml-auto flex gap-3"><button className="header-button">?</button><button className="header-button" onClick={() => send("wardrobe:close")}>X</button></div>
       </header>
       <div className="app-layout grid h-[calc(100vh-6.5rem)] grid-cols-[15rem_minmax(0,1fr)]">
-        <Sidebar screen={screen} onScreenChange={setScreen} onClose={() => send("wardrobe:close")} />
+        <Sidebar screen={screen} onScreenChange={setScreen} />
         <section className="min-h-0 overflow-hidden">
           {screen === "options" && <OptionsPanel enabled={enabled} hoverPreview={hoverPreview} onEnabledChange={toggleEnabled} onHoverPreviewChange={(checked) => { setHoverPreview(checked); if (!checked) setHoveredItem(null); }} />}
           {screen === "wardrobes" && <WardrobesPanel plugins={plugins} items={armorList.plugin === selectedPlugin ? armorList.items : []} outfits={outfits} variants={selectedOutfit ? outfitVariants[selectedOutfit] ?? ["Default"] : []} selectedOutfit={selectedOutfit} selectedVariant={selectedVariant} selectedPlugin={selectedPlugin} query={query} variantItems={selectedItems} preview={preview} onPreviewOrbit={(dx) => send("preview:orbit", { dx, dy: 0 })} onItemHover={hoverPreview ? setHoveredItem : () => undefined} onOutfitSelect={selectOutfit} onVariantSelect={setSelectedVariant} onPluginSelect={selectPlugin} onQueryChange={setQuery} onItemAdd={addItem} onItemRemove={removeItem} onOutfitAdd={() => setShowAddOutfit(true)} onOutfitRemove={removeOutfit} onVariantAdd={() => setShowAddVariant(true)} onVariantRemove={removeVariant} />}
-          {(screen === "add-npcs" || screen === "managed-npcs") && <PlaceholderPanel />}
+          {screen === "add-npcs" && <AddNpcsPanel npcs={nearbyNpcs} managedNpcIds={managedNpcs.map((npc) => npc.formId)} />}
+          {screen === "managed-npcs" && <ManagedNpcsPanel npcs={managedNpcs} nearbyNpcs={nearbyNpcs} outfits={outfits.map((name) => ({ name, variants: outfitVariants[name] ?? ["Default"] }))} />}
         </section>
       </div>
       {showAddOutfit && <TextInputModal title="Create outfit" label="Outfit name" placeholder="Enter a name..." confirmLabel="Create" onConfirm={addOutfit} onClose={() => setShowAddOutfit(false)} />}

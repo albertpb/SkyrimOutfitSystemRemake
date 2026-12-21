@@ -401,6 +401,9 @@ body {
   background: linear-gradient(90deg, rgb(178 112 29 / 35%), transparent);
   color: #e2b975;
 }
+.skyrim-dropdown-option.group-label { color: #d5a45e; cursor: default; font-size: 1.05rem; letter-spacing: .06em; opacity: .8; text-transform: uppercase; }
+.skyrim-dropdown-option.indented { padding-left: 1.6rem; position: relative; }
+.skyrim-dropdown-option.indented::before { color: #947344; content: "›"; left: .75rem; position: absolute; }
 
 .ornamental-panel {
   background-color: #1b1611;
@@ -638,6 +641,26 @@ body {
   text-align: center;
 }
 
+.npc-panel-grid {
+  display: grid;
+  grid-template-columns: minmax(17rem, 0.72fr) minmax(20rem, 0.88fr) minmax(32rem, 1.45fr);
+}
+.ornamental-panel > .npc-panel-header { z-index: 4; }.npc-panel-header { display: grid; gap: .7rem; margin-bottom: 1.2rem; }.npc-panel-title-row, .npc-panel-meta-row { align-items: center; display: flex; gap: 1rem; }.npc-panel-meta-row { justify-content: space-between; }
+.npc-refresh-button { align-items: center; background: linear-gradient(180deg, rgb(91 66 35 / 50%), rgb(35 26 18 / 72%)); border: 1px solid #79603e; color: #dfbd84; display: inline-flex; font-family: inherit; font-size: .9rem; gap: .45rem; justify-content: center; margin-left: auto; min-height: 2.35rem; padding: .35rem .7rem; white-space: nowrap; }.npc-refresh-button:hover { background: linear-gradient(180deg, #8e6027, #553517); border-color: #d5a45e; color: #fff0d4; }.npc-refresh-button:active svg { transform: rotate(180deg); transition: transform .25s ease; }
+.npc-panel-header h1, .npc-details-heading h2 { align-items: center; color: #e4ba7d; display: flex; font-size: 1.85rem; gap: .7rem; margin: 0; }
+.npc-panel-header p, .npc-details-heading p { color: rgb(234 219 196 / 65%); font-size: 1.05rem; margin: .35rem 0 0; }
+.npc-radius { align-items: center; color: #d9c6a9; display: flex; font-size: 1.1rem; gap: .7rem; }.npc-radius .skyrim-dropdown { font-size: .95rem; width: 5.8rem; }.npc-radius .skyrim-dropdown-trigger { min-height: 2.2rem; padding: .35rem .45rem .35rem .6rem; }.npc-radius .skyrim-dropdown-menu { min-width: 5.8rem; }
+.npc-list-item { align-items: center; background: transparent; border: 0; border-bottom: 1px solid rgb(234 219 196 / 14%); color: #eadbc4; display: flex; gap: .75rem; min-height: 4.65rem; padding: .55rem; width: 100%; }
+.npc-list-item:hover, .npc-list-item.selected { background: linear-gradient(90deg, rgb(163 103 31 / 44%), rgb(61 43 24 / 14%)); box-shadow: inset 0 0 0 1px rgb(213 164 94 / 48%); }
+.npc-list-item strong { font-size: 1.3rem; font-weight: 700; }.npc-list-item small { color: rgb(234 219 196 / 68%); font-size: 1rem; }.npc-list-item em { color: #dec08c; font-size: 1rem; font-style: normal; white-space: nowrap; }
+.npc-portrait { align-items: center; background: linear-gradient(145deg, #4a3a29, #1b1611); border: 1px solid #806740; display: flex; flex: 0 0 4rem; height: 4rem; justify-content: center; overflow: hidden; }.npc-portrait img { height: 100%; object-fit: cover; width: 100%; }.npc-portrait-compact { flex-basis: 3.3rem; height: 3.3rem; }
+.npc-preview-panel { background: radial-gradient(ellipse at 50% 42%, rgb(168 138 84 / 20%), transparent 31%), linear-gradient(180deg, #201912, #100d0a); position: relative; }.ornamental-panel > .npc-preview-image { height: 100%; max-width: 100%; object-fit: contain; position: absolute; width: 100%; }.ornamental-panel > .npc-preview-caption { bottom: 1.2rem; color: rgb(226 185 117 / 75%); font-size: 1.25rem; left: 0; letter-spacing: .15em; margin: 0; position: absolute; right: 0; text-align: center; text-transform: uppercase; z-index: 1; }.npc-preview-empty, .npc-no-selection { align-items: center; color: rgb(234 219 196 / 55%); display: flex; flex-direction: column; font-size: 1.15rem; gap: 1rem; text-align: center; }.npc-no-selection { height: 100%; justify-content: center; }.npc-no-selection h2 { color: #e4ba7d; font-size: 2rem; margin: 0; }.npc-no-selection p { margin: 0; }
+.npc-details-heading { align-items: center; border-bottom: 1px solid rgb(213 164 94 / 36%); display: flex; gap: 1rem; padding-bottom: .9rem; }.npc-details-heading .npc-portrait { display: none; }.npc-details-heading p span::before { border-left: 1px solid #745b3a; content: ""; margin: 0 .75rem; }.npc-description { border-bottom: 1px solid rgb(213 164 94 / 25%); color: #decdb5; font-size: 1.2rem; font-style: italic; line-height: 1.35; margin: .85rem 0; padding-bottom: .85rem; }
+.npc-attributes { border-bottom: 1px solid rgb(213 164 94 / 25%); display: grid; gap: .5rem; padding-bottom: .85rem; }.npc-attribute-label { align-items: center; display: flex; gap: .65rem; }.npc-attribute-label svg { color: #e2b975; }.npc-attribute-label span { font-size: 1.1rem; }.npc-attribute-label strong { font-size: .95rem; font-weight: 400; margin-left: auto; }.npc-meter { background: #0f0d0b; border: 1px solid #6c593e; border-radius: .5rem; height: .75rem; margin: .2rem 0 0 1.9rem; overflow: hidden; padding: 2px; }.npc-meter span { border-radius: .35rem; display: block; height: 100%; }
+.npc-facts { display: grid; gap: .5rem; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: .75rem 0; }.npc-facts > div { align-items: center; border: 1px solid #715735; display: flex; flex-direction: column; gap: .15rem; min-height: 4.45rem; padding: .4rem .25rem; text-align: center; }.npc-facts svg { color: #d5a45e; height: 1.1rem; }.npc-facts small { color: #c7af8b; font-size: .8rem; }.npc-facts strong { color: #eadbc4; font-size: .93rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; width: 100%; }
+.npc-info-grid { border-top: 1px solid rgb(213 164 94 / 25%); display: grid; gap: 1.5rem; grid-template-columns: 1.1fr .9fr; padding-top: .85rem; }.npc-info-grid h3 { align-items: center; color: #e4ba7d; display: flex; font-size: 1.25rem; gap: .6rem; margin: 0 0 .55rem; }.npc-info-grid h3 svg { height: 1.15rem; }.npc-info-grid dl { margin: 0; }.npc-info-grid dl div { border-bottom: 1px solid rgb(234 219 196 / 12%); display: flex; font-size: .93rem; justify-content: space-between; padding: .22rem 0; }.npc-info-grid dd { margin: 0; }.npc-info-grid p { color: rgb(234 219 196 / 55%); font-size: .95rem; font-style: italic; }.npc-info-grid ul { list-style: none; margin: 0; padding: 0; }.npc-info-grid li { align-items: center; border-bottom: 1px solid rgb(234 219 196 / 12%); display: flex; gap: .55rem; min-height: 1.9rem; }.npc-info-grid li img { height: 1.55rem; object-fit: cover; width: 1.55rem; }.npc-info-grid li svg { color: #b49465; height: 1.2rem; width: 1.2rem; }
+.npc-actions { display: grid; margin-top: 1rem; }.npc-actions button { min-height: 2.75rem; padding: .45rem .7rem; }.npc-add-button { align-items: center; background: linear-gradient(180deg, #a9722e, #623d18); border: 1px solid #e0aa58; color: #fff0d4; display: flex; gap: .65rem; justify-content: center; }.npc-add-button:disabled { cursor: default; opacity: .65; }
+
 * {
   scrollbar-color: #8a704d #1b1611;
   scrollbar-width: auto;
@@ -663,6 +686,24 @@ body {
   background: #b4935f;
 }
 
+.managed-npc-header { margin-bottom: 1.2rem; }
+.managed-npc-header h1 { align-items: center; color: #e4ba7d; display: flex; font-size: 1.85rem; gap: .7rem; margin: 0; }
+.managed-npc-header p { color: rgb(234 219 196 / 65%); font-size: 1.05rem; margin: .35rem 0 0; }
+.npc-remove-button { align-items: center; border: 1px solid transparent; color: #b98d65; display: inline-flex; flex: 0 0 2.25rem; height: 2.25rem; justify-content: center; }
+.npc-remove-button:hover { background: rgb(139 49 39 / 30%); border-color: #934e43; color: #e89182; }
+.managed-npc-settings-panel { background-color: #17130f; }
+.managed-npc-settings { display: grid; gap: 1.6rem; }
+.managed-enabled { align-items: center; border-bottom: 1px solid rgb(213 164 94 / 25%); color: #e4ba7d; cursor: pointer; display: flex; font-size: 1.5rem; gap: .8rem; margin-top: .8rem; padding-bottom: 1.2rem; }
+.managed-enabled .checkbox { height: 1.7rem; width: 1.7rem; }
+.managed-location-heading { border-bottom: 1px solid rgb(213 164 94 / 25%); color: #e4ba7d; font-size: 1.45rem; font-weight: 400; margin: 0; padding-bottom: .65rem; }
+.managed-world-field { align-items: center; display: grid; gap: 1rem; grid-template-columns: 7rem minmax(0, 1fr); }
+.managed-world-field > span { color: #d9c6a9; font-size: 1.3rem; }
+.managed-world-field .skyrim-dropdown-menu { z-index: 60; }
+.npc-confirm-modal p { color: #decdb5; font-size: 1.25rem; margin: .5rem 0; }
+.npc-confirm-modal strong { color: #e4ba7d; }
+.npc-remove-confirm { align-items: center; display: inline-flex; gap: .45rem; justify-content: center; }
+.npc-remove-confirm:hover { background: linear-gradient(180deg, #984a3e, #612a25); }
+
 @media (max-width: 1100px) {
   html {
     font-size: 14px;
@@ -678,6 +719,7 @@ body {
   .wardrobe-grid {
     grid-template-columns: minmax(15rem, 0.75fr) minmax(19rem, 1fr) minmax(22rem, 1.1fr);
   }
+  .npc-panel-grid { grid-template-columns: minmax(14rem, .7fr) minmax(17rem, .85fr) minmax(27rem, 1.35fr); }
 }
 
 @media (max-width: 760px) {
@@ -733,4 +775,5 @@ body {
   .ornamental-panel {
     min-height: 24rem;
   }
+  .npc-panel-grid { display: grid; grid-template-columns: 1fr; }.npc-list-panel { min-height: 22rem; }.npc-preview-panel { min-height: 28rem; }.npc-details-panel { min-height: 36rem; }.npc-details-heading .npc-portrait { display: flex; }.npc-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); }.npc-actions { grid-template-columns: 1fr; }
 }

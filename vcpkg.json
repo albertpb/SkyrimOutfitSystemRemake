@@ -4,6 +4,7 @@
   "dependencies": [
     "nlohmann-json",
     "rapidcsv",
-    "spdlog"
+    "spdlog",
+    "xbyak"
   ]
 }
