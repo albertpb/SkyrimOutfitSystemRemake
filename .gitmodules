@@ -1,0 +1,9 @@
+[submodule "external/CommonLibSSE-NG"]
+	path = external/CommonLibSSE-NG
+	url = https://github.com/CharmedBaryon/CommonLibSSE-NG.git
+[submodule "external/MagelightUI"]
+	path = external/MagelightUI
+	url = https://github.com/Severause/MagelightUI.git
+[submodule "external/Phantasm"]
+	path = external/Phantasm
+	url = https://github.com/albertpb/Phantasm.git

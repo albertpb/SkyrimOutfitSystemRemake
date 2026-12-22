@@ -4,9 +4,14 @@ SKSE plugin for Skyrim SE and AE that changes how actors look without changing w
 
 ## Build
 
-Install Visual Studio 2022 with Desktop development with C++, CMake, Ninja, and vcpkg. Set `VCPKG_ROOT` to the vcpkg checkout; the manifest installs `spdlog` and `rapidcsv` automatically. Configure and build with:
+Install Visual Studio 2022 with Desktop development with C++ (it includes CMake and Ninja), Node.js 20.19 or later, and [vcpkg](https://github.com/microsoft/vcpkg). The C++ and interface packages are installed by the build, in fixed versions.
 
-```powershell
+CommonLibSSE-NG, Magelight UI and Phantasm are Git submodules. Clone with `--recurse-submodules`, or run `git submodule update --init` in an existing clone.
+
+Open an x64 Native Tools Command Prompt for VS 2022. It points `VCPKG_ROOT` at Visual Studio's own copy, so set it to your vcpkg checkout there, then configure and build:
+
+```bat
+set VCPKG_ROOT=C:\vcpkg
 cmake --preset release
 cmake --build --preset release
 ```

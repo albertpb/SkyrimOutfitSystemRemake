@@ -10,8 +10,7 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "SKSE_SUPPORT_XBYAK": "OFF",
-        "VCPKG_TARGET_TRIPLET": "x64-windows-static",
-        "CMAKE_MAKE_PROGRAM": "C:/Program Files/Microsoft Visual Studio/2022/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe"
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static"
       }
     }
   ],

@@ -11,6 +11,12 @@ set(ENABLE_SKYRIM_AE ON CACHE BOOL "Support Skyrim Anniversary Edition")
 set(ENABLE_SKYRIM_VR OFF CACHE BOOL "Do not support Skyrim VR")
 set(BUILD_TESTS OFF CACHE BOOL "Do not build CommonLib tests")
 
+foreach(DEPENDENCY CommonLibSSE-NG/CMakeLists.txt MagelightUI/api Phantasm/api)
+    if(NOT EXISTS "${CMAKE_SOURCE_DIR}/external/${DEPENDENCY}")
+        message(FATAL_ERROR "external/${DEPENDENCY} is missing. Run: git submodule update --init")
+    endif()
+endforeach()
+
 add_subdirectory(external/CommonLibSSE-NG)
 
 add_library(${PROJECT_NAME} SHARED src/main.cpp src/OutfitRuntime.cpp)
@@ -19,7 +25,7 @@ target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
 target_compile_options(${PROJECT_NAME} PRIVATE /EHsc)
 target_include_directories(${PROJECT_NAME} PRIVATE
     external/MagelightUI/api
-    "${CMAKE_SOURCE_DIR}/../Phantasm/api"
+    external/Phantasm/api
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE CommonLibSSE::CommonLibSSE)
 find_package(nlohmann_json CONFIG REQUIRED)
@@ -27,9 +33,19 @@ target_link_libraries(${PROJECT_NAME} PRIVATE nlohmann_json::nlohmann_json)
 
 find_program(NPM_EXECUTABLE npm REQUIRED)
 
+# npm writes this file last, so it marks a finished install of the locked packages.
+set(UI_PACKAGES "${CMAKE_SOURCE_DIR}/ui/frontend/node_modules/.package-lock.json")
+add_custom_command(OUTPUT "${UI_PACKAGES}"
+    COMMAND ${NPM_EXECUTABLE} ci
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/ui/frontend"
+    DEPENDS "${CMAKE_SOURCE_DIR}/ui/frontend/package-lock.json"
+    COMMENT "Installing interface packages"
+)
+
 add_custom_target(BuildWardrobeUI
     COMMAND ${NPM_EXECUTABLE} run build
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/ui/frontend"
+    DEPENDS "${UI_PACKAGES}"
     COMMENT "Building Magelight React interface"
 )
 
