@@ -1017,6 +1017,19 @@ namespace
         PostToGame([view] { SendOutfits(view); });
     }
 
+    void RefreshNpcPreview()
+    {
+        if (g_phantasm && g_npcPreviewView) g_phantasm->Refresh(g_npcPreviewView);
+    }
+
+    // Dresses the managed actors after a change made in the interface, and shows it in the open NPC preview.
+    void ApplyOutfits()
+    {
+        OutfitRuntime::Configure(g_outfits);
+        OutfitRuntime::RefreshAll();
+        RefreshNpcPreview();
+    }
+
     void ProcessOutfitsSave(MAGELIGHT_API::ViewId view, const std::string& argument)
     {
         try {
@@ -1025,8 +1038,7 @@ namespace
             g_outfits = ValidateOutfits(parsed);
             SaveOutfits();
             SendOutfits(view);
-            OutfitRuntime::Configure(g_outfits);
-            OutfitRuntime::RefreshAll();
+            ApplyOutfits();
         } catch (const nlohmann::json::exception& error) {
             SKSE::log::warn("Ignoring invalid outfit update from UI: {}", error.what());
         }
@@ -1230,8 +1242,7 @@ namespace
             managedNpcs.push_back(std::move(*npc));
             SaveOutfits();
             SendOutfits(request->view);
-            OutfitRuntime::Configure(g_outfits);
-            OutfitRuntime::RefreshAll();
+            ApplyOutfits();
             SKSE::log::info("Added NPC {:08X} to managed NPCs", request->formId);
         }
     }
@@ -1247,8 +1258,7 @@ namespace
             managedNpcs.erase(iterator);
             SaveOutfits();
             SendOutfits(request->view);
-            OutfitRuntime::Configure(g_outfits);
-            OutfitRuntime::RefreshAll();
+            ApplyOutfits();
             SKSE::log::info("Removed NPC '{}' ({}) from managed NPCs", name, formId);
             return;
         }
@@ -1268,8 +1278,7 @@ namespace
             }
             SaveOutfits();
             SendOutfits(request->view);
-            OutfitRuntime::Configure(g_outfits);
-            OutfitRuntime::RefreshAll();
+            ApplyOutfits();
             return;
         }
     }
@@ -1337,6 +1346,15 @@ namespace
     }
 
     void OnNpcPreviewClosed(MAGELIGHT_API::ViewId, const char*, void*) { PostToGame(&CloseNpcPreview); }
+
+    void OnNpcPreviewRefresh(MAGELIGHT_API::ViewId, const char*, void*) { PostToGame(&RefreshNpcPreview); }
+
+    void OnNpcPreviewOrbit(MAGELIGHT_API::ViewId, const char* argument, void*)
+    {
+        PostToGame([dx = ReadJsonNumber(argument, "dx"), dy = ReadJsonNumber(argument, "dy")] {
+            if (g_phantasm && g_npcPreviewView) g_phantasm->Orbit(g_npcPreviewView, dx, dy);
+        });
+    }
 
     void OnNpcAdded(MAGELIGHT_API::ViewId view, const char* argument, void*)
     {
@@ -1538,6 +1556,8 @@ namespace
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "npcs:update", &OnNpcUpdated, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "npcs:preview-open", &OnNpcPreviewOpened, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "npcs:preview-close", &OnNpcPreviewClosed, nullptr);
+        g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "npcs:preview-refresh", &OnNpcPreviewRefresh, nullptr);
+        g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "npcs:preview-orbit", &OnNpcPreviewOrbit, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "preview:open", &OnPreviewOpen, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "preview:close", &OnPreviewClose, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "preview:orbit", &OnPreviewOrbit, nullptr);

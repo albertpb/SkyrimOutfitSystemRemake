@@ -1,7 +1,8 @@
 import { Field } from "./Field";
-import { ChevronLeft, ChevronRight, Layers3, Minus, PackageOpen, Plus, Puzzle, Search, Shirt, Weight, X } from "lucide-react";
+import { Layers3, Minus, PackageOpen, Plus, Puzzle, Search, Shirt, Weight, X } from "lucide-react";
 import { SkyrimSelect } from "./SkyrimSelect";
 import { OrnamentalCorners } from "./OrnamentalCorners";
+import { PreviewArrows } from "./PreviewArrows";
 
 export interface PluginInfo {
   name: string;
@@ -54,8 +55,7 @@ export function WardrobesPanel({ plugins, items, outfits, variants, selectedOutf
             {preview.state === "shown" && preview.imageUrl && <img className="absolute inset-0 h-full w-full -translate-y-[15px] object-cover" src={preview.imageUrl} alt="Player character preview" draggable={false} />}
             {preview.state !== "shown" && <p className="relative max-w-[15rem] text-center text-[1.1rem] text-parchment/70">{preview.state === "opening" ? "Loading player preview..." : preview.state === "unavailable" ? "Phantasm is not available." : preview.state === "waiting" ? "Preview is waiting for the renderer." : "Player preview is unavailable."}</p>}
             <p className="relative mt-auto pb-16 text-center text-[1.38rem] uppercase tracking-[0.18em] text-gold/80">3D character preview</p>
-            <button className="preview-arrow left-5" aria-label="Rotate preview left" onClick={() => onPreviewOrbit(-30)}><ChevronLeft /></button>
-            <button className="preview-arrow right-5" aria-label="Rotate preview right" onClick={() => onPreviewOrbit(30)}><ChevronRight /></button>
+            <PreviewArrows onOrbit={onPreviewOrbit} />
           </div>
         </section>
 

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useChannel, useSend } from "@magelight/react";
 import { Activity, Crosshair, Heart, MapPin, RefreshCw, Search, Shield, Sparkles, Sword, UserPlus, Users, Zap } from "lucide-react";
 import { OrnamentalCorners } from "./OrnamentalCorners";
+import { PreviewArrows } from "./PreviewArrows";
 import { SkyrimSelect } from "./SkyrimSelect";
 
 export interface NearbyNpc {
@@ -88,6 +89,7 @@ export function AddNpcsPanel({ radius, onRadiusChange, npcs, managedNpcIds }: { 
       <OrnamentalCorners />
       {npcPreview.imageUrl ? <img className="npc-preview-image" src={npcPreview.imageUrl} alt={`${selectedNpc?.name ?? "NPC"} preview`} /> : <div className="npc-preview-empty"><Users size={58} /><span>{selectedNpc ? previewFailed ? "Preview unavailable: this character is no longer loaded nearby. Refresh the list." : "Preparing character preview..." : "Select a nearby NPC to inspect."}</span></div>}
       {selectedNpc && <p className="npc-preview-caption">{selectedNpc.name}</p>}
+      {npcPreview.imageUrl && <PreviewArrows onOrbit={(dx) => send("npcs:preview-orbit", { dx, dy: 0 })} />}
     </section>
 
     <section className="ornamental-panel npc-details-panel min-h-0 p-5">

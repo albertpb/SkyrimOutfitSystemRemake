@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useChannel, useSend } from "@magelight/react";
 import { Search, Trash2, Users } from "lucide-react";
 import { OrnamentalCorners } from "./OrnamentalCorners";
+import { PreviewArrows } from "./PreviewArrows";
 import type { NearbyNpc } from "./AddNpcsPanel";
 import { SkyrimSelect, type SkyrimSelectOption } from "./SkyrimSelect";
 
@@ -67,6 +68,14 @@ export function ManagedNpcsPanel({ npcs, nearbyNpcs, outfits }: { npcs: ManagedN
     return () => send("npcs:preview-close");
   }, [selectedNpc?.formId, send]);
 
+  // The plugin updates the picture as soon as it dresses the NPC; these only matter for models that the game still had
+  // to load.
+  const selectedSettings = JSON.stringify(selectedNpc);
+  useEffect(() => {
+    const timers = [250, 1000].map((delay) => window.setTimeout(() => send("npcs:preview-refresh"), delay));
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
+  }, [selectedSettings, send]);
+
   const removeNpc = () => {
     if (!pendingRemoval) return;
     send("npcs:remove", { formId: pendingRemoval.formId });
@@ -99,6 +108,7 @@ export function ManagedNpcsPanel({ npcs, nearbyNpcs, outfits }: { npcs: ManagedN
         <OrnamentalCorners />
         {preview.imageUrl ? <img className="npc-preview-image" src={preview.imageUrl} alt={`${selectedNpc?.name ?? "NPC"} preview`} /> : <div className="npc-preview-empty"><Users size={58} /><span>{selectedNpc ? "Preview unavailable while this NPC is not loaded." : "Select a managed NPC to inspect."}</span></div>}
         {selectedNpc && <p className="npc-preview-caption">{selectedNearbyNpc?.name ?? selectedNpc.name}</p>}
+        {preview.imageUrl && <PreviewArrows onOrbit={(dx) => send("npcs:preview-orbit", { dx, dy: 0 })} />}
       </section>
 
       <section className="ornamental-panel managed-npc-settings-panel min-h-0 p-5">
