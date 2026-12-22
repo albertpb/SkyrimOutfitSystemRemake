@@ -49,7 +49,7 @@ add_custom_target(BuildWardrobeUI
     COMMENT "Building Magelight React interface"
 )
 
-add_custom_target(DeployWardrobeUI
+add_custom_target(DeployWardrobeUI ALL
     COMMAND ${CMAKE_COMMAND} -E make_directory
         "${CMAKE_SOURCE_DIR}/dist/Data/Magelight/SkyrimOutfitSystemRemake"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -80,17 +80,4 @@ add_custom_target(DeployLicenses ALL
         -P "${CMAKE_SOURCE_DIR}/cmake/WriteLicenses.cmake"
     DEPENDS "${UI_PACKAGES}"
     COMMENT "Collecting license texts"
-)
-
-add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory
-        "${CMAKE_SOURCE_DIR}/dist/Data/Magelight/SkyrimOutfitSystemRemake"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_SOURCE_DIR}/ui/manifest.json"
-        "${CMAKE_SOURCE_DIR}/dist/Data/Magelight/SkyrimOutfitSystemRemake/manifest.json"
-    COMMAND ${CMAKE_COMMAND} -E remove_directory
-        "${CMAKE_SOURCE_DIR}/dist/Data/Magelight/SkyrimOutfitSystemRemake/views"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_SOURCE_DIR}/ui/frontend/views"
-        "${CMAKE_SOURCE_DIR}/dist/Data/Magelight/SkyrimOutfitSystemRemake/views"
 )
