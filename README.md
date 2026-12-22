@@ -30,6 +30,8 @@ This project is licensed under [CC BY-NC-SA 4.0](LICENSE), the license of the wo
 
 Third-party components keep their own licenses. CommonLibSSE-NG, Magelight UI and Phantasm, in `external/`, are MIT. The Sovngarde font, by mjorka, is under the SIL Open Font License 1.1. The packages installed by vcpkg and npm carry their license with each package.
 
+The build joins all these texts into `dist/Data/SKSE/Plugins/SkyrimOutfitSystemRemake-Licenses.txt`; ship it with the mod. When adding a library that ends up in the DLL or the interface, add it to `cmake/WriteLicenses.cmake`.
+
 ## Interface
 
 The React, Tailwind and DaisyUI Magelight interface is packaged to `dist/Data/Magelight/SkyrimOutfitSystemRemake/` on every CMake build. Install Magelight UI separately, then press `F8` in-game to open the Wardrobe prototype.

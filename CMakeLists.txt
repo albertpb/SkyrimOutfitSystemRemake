@@ -70,6 +70,18 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/dist/Data/SKSE/Plugins"
 )
 
+# Redistributing these components requires shipping their license texts.
+add_custom_target(DeployLicenses ALL
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_SOURCE_DIR}/dist/Data/SKSE/Plugins"
+    COMMAND ${CMAKE_COMMAND}
+        "-DROOT=${CMAKE_SOURCE_DIR}"
+        "-DVCPKG_SHARE=${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share"
+        "-DOUTPUT=${CMAKE_SOURCE_DIR}/dist/Data/SKSE/Plugins/${PROJECT_NAME}-Licenses.txt"
+        -P "${CMAKE_SOURCE_DIR}/cmake/WriteLicenses.cmake"
+    DEPENDS "${UI_PACKAGES}"
+    COMMENT "Collecting license texts"
+)
+
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory
         "${CMAKE_SOURCE_DIR}/dist/Data/Magelight/SkyrimOutfitSystemRemake"
