@@ -1,6 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { useSend } from "@magelight/react";
+import { useState, type FormEvent } from "react";
 import { X } from "lucide-react";
+import { useEscapeToClose } from "./useEscapeToClose";
 
 interface TextInputModalProps {
   title: string;
@@ -12,23 +12,9 @@ interface TextInputModalProps {
 }
 
 export function TextInputModal({ title, label, placeholder, confirmLabel = "Confirm", onConfirm, onClose }: TextInputModalProps) {
-  const send = useSend();
   const [value, setValue] = useState("");
 
-  useEffect(() => {
-    send("__escapecapture", "1");
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      onClose();
-    };
-    window.addEventListener("keydown", handleEscape, true);
-    return () => {
-      window.removeEventListener("keydown", handleEscape, true);
-      send("__escapecapture", "0");
-    };
-  }, [onClose, send]);
+  useEscapeToClose(onClose);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();

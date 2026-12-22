@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useChannel, useSend } from "@magelight/react";
 import { Search, Trash2, Users } from "lucide-react";
+import { ConfirmRemovalModal } from "./ConfirmRemovalModal";
 import { OrnamentalCorners } from "./OrnamentalCorners";
 import { PreviewArrows } from "./PreviewArrows";
 import type { NearbyNpc } from "./AddNpcsPanel";
@@ -128,12 +129,6 @@ export function ManagedNpcsPanel({ npcs, nearbyNpcs, outfits }: { npcs: ManagedN
       </section>
     </div>
 
-    {pendingRemoval && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setPendingRemoval(null); }}>
-      <section className="outfit-modal npc-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="remove-npc-title">
-        <header className="modal-header"><h2 id="remove-npc-title">Remove NPC</h2></header>
-        <p>Remove <strong>{pendingRemoval.name}</strong> from Managed NPCs?</p>
-        <div className="modal-actions"><button className="ornate-button" onClick={() => setPendingRemoval(null)}>Cancel</button><button className="modal-confirm npc-remove-confirm" onClick={removeNpc}><Trash2 size={18} /> Remove</button></div>
-      </section>
-    </div>}
+    {pendingRemoval && <ConfirmRemovalModal title="Remove NPC" onConfirm={removeNpc} onClose={() => setPendingRemoval(null)}><p>Remove <strong>{pendingRemoval.name}</strong> from Managed NPCs?</p></ConfirmRemovalModal>}
   </>;
 }

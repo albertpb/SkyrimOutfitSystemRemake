@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useChannel, useSend, useUIMode } from "@magelight/react";
+import { ConfirmRemovalModal } from "./components/ConfirmRemovalModal";
 import { OptionsPanel } from "./components/OptionsPanel";
 import { AddNpcsPanel, type NearbyNpc } from "./components/AddNpcsPanel";
 import { ManagedNpcsPanel, type ManagedNpc } from "./components/ManagedNpcsPanel";
@@ -40,6 +41,8 @@ export function App() {
   const [selectedVariant, setSelectedVariant] = useState("");
   const [showAddOutfit, setShowAddOutfit] = useState(false);
   const [showAddVariant, setShowAddVariant] = useState(false);
+  const [showRemoveOutfit, setShowRemoveOutfit] = useState(false);
+  const [showRemoveVariant, setShowRemoveVariant] = useState(false);
   const [selectedPlugin, setSelectedPlugin] = useState("");
   const [variantItems, setVariantItems] = useState<Record<string, ArmorInfo[]>>({});
   const [hoveredItem, setHoveredItem] = useState<ArmorInfo | null>(null);
@@ -164,7 +167,11 @@ export function App() {
     send("outfit:remove", { name: selectedOutfit });
     setSelectedOutfit("");
     setSelectedVariant("");
+    setShowRemoveOutfit(false);
   };
+  const countUsers = (matches: (assignment: ManagedNpc["world"]) => boolean) =>
+    managedNpcs.filter((npc) => [npc.world, npc.town, npc.cities, npc.dungeons, npc.combat].some((assignment) => assignment && matches(assignment))).length;
+  const usersWarning = (count: number) => count > 0 && <p>{count === 1 ? "1 managed character uses it and will lose it." : `${count} managed characters use it and will lose it.`}</p>;
 
   const addVariant = (name: string) => {
     if (!selectedOutfit) return;
@@ -190,6 +197,7 @@ export function App() {
     });
     send("variant:remove", { outfit: selectedOutfit, name: selectedVariant });
     setSelectedVariant("Default");
+    setShowRemoveVariant(false);
   };
 
   return (
@@ -203,12 +211,20 @@ export function App() {
         <Sidebar screen={screen} onScreenChange={setScreen} />
         <section className="min-h-0 overflow-hidden">
           {screen === "options" && <OptionsPanel enabled={enabled} hoverPreview={hoverPreview} onEnabledChange={setEnabled} onHoverPreviewChange={(checked) => { setHoverPreview(checked); if (!checked) setHoveredItem(null); }} />}
-          {screen === "wardrobes" && <WardrobesPanel plugins={plugins} items={armorList.plugin === selectedPlugin ? armorList.items : []} outfits={outfits} variants={selectedOutfit ? outfitVariants[selectedOutfit] ?? ["Default"] : []} selectedOutfit={selectedOutfit} selectedVariant={selectedVariant} selectedPlugin={selectedPlugin} query={query} variantItems={selectedItems} preview={preview} onPreviewOrbit={(dx) => send("preview:orbit", { dx, dy: 0 })} onItemHover={hoverPreview ? setHoveredItem : () => undefined} onOutfitSelect={selectOutfit} onVariantSelect={setSelectedVariant} onPluginSelect={selectPlugin} onQueryChange={setQuery} onItemAdd={addItem} onItemRemove={removeItem} onOutfitAdd={() => setShowAddOutfit(true)} onOutfitRemove={removeOutfit} onVariantAdd={() => setShowAddVariant(true)} onVariantRemove={removeVariant} />}
+          {screen === "wardrobes" && <WardrobesPanel plugins={plugins} items={armorList.plugin === selectedPlugin ? armorList.items : []} outfits={outfits} variants={selectedOutfit ? outfitVariants[selectedOutfit] ?? ["Default"] : []} selectedOutfit={selectedOutfit} selectedVariant={selectedVariant} selectedPlugin={selectedPlugin} query={query} variantItems={selectedItems} preview={preview} onPreviewOrbit={(dx) => send("preview:orbit", { dx, dy: 0 })} onItemHover={hoverPreview ? setHoveredItem : () => undefined} onOutfitSelect={selectOutfit} onVariantSelect={setSelectedVariant} onPluginSelect={selectPlugin} onQueryChange={setQuery} onItemAdd={addItem} onItemRemove={removeItem} onOutfitAdd={() => setShowAddOutfit(true)} onOutfitRemove={() => setShowRemoveOutfit(true)} onVariantAdd={() => setShowAddVariant(true)} onVariantRemove={() => setShowRemoveVariant(true)} />}
           {screen === "add-npcs" && <AddNpcsPanel radius={npcRadius} onRadiusChange={setNpcRadius} npcs={nearbyNpcs} managedNpcIds={managedNpcs.map((npc) => npc.formId)} />}
           {screen === "managed-npcs" && <ManagedNpcsPanel npcs={managedNpcs} nearbyNpcs={nearbyNpcs} outfits={outfits.map((name) => ({ name, variants: outfitVariants[name] ?? ["Default"] }))} />}
         </section>
       </div>
       {showAddOutfit && <TextInputModal title="Create outfit" label="Outfit name" placeholder="Enter a name..." confirmLabel="Create" onConfirm={addOutfit} onClose={() => setShowAddOutfit(false)} />}
+      {showRemoveOutfit && selectedOutfit && <ConfirmRemovalModal title="Remove outfit" onConfirm={removeOutfit} onClose={() => setShowRemoveOutfit(false)}>
+        <p>Remove <strong>{selectedOutfit}</strong> and all its variants? This cannot be undone.</p>
+        {usersWarning(countUsers(({ outfit }) => outfit === selectedOutfit))}
+      </ConfirmRemovalModal>}
+      {showRemoveVariant && selectedOutfit && selectedVariant && <ConfirmRemovalModal title="Remove variant" onConfirm={removeVariant} onClose={() => setShowRemoveVariant(false)}>
+        <p>Remove the variant <strong>{selectedVariant}</strong> from <strong>{selectedOutfit}</strong>? This cannot be undone.</p>
+        {usersWarning(countUsers(({ outfit, variant }) => outfit === selectedOutfit && variant === selectedVariant))}
+      </ConfirmRemovalModal>}
       {showAddVariant && <TextInputModal title="Create variant" label="Variant name" placeholder="Enter a name..." confirmLabel="Create" onConfirm={addVariant} onClose={() => setShowAddVariant(false)} />}
     </main>
   );
