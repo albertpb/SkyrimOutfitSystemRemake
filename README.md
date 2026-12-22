@@ -22,7 +22,13 @@ The preview actor's plugin and FaceGen files are kept in `assets/Data`. The buil
 
 ## Credits
 
-The armor hooks in `src/OutfitRuntime.cpp` (hook sites, register use and the equip conflict and armor skill fixes) are adapted from [SkyrimOutfitSystemSE](https://gitlab.com/metricexpansion/SkyrimOutfitSystemSE), which is licensed under CC BY-NC-SA 4.0.
+The armor hooks in `src/OutfitRuntime.cpp` (hook sites, register use and the equip conflict and armor skill fixes) are adapted from [SkyrimOutfitSystemSE](https://gitlab.com/metricexpansion/SkyrimOutfitSystemSE), by MetricExpansion. That project derives from aers's SSE port of Skyrim Outfit System by DavidJCobb, and is licensed under CC BY-NC-SA 4.0.
+
+## License
+
+This project is licensed under [CC BY-NC-SA 4.0](LICENSE), the license of the work it adapts: give credit, no commercial use, and share adaptations under the same license.
+
+Third-party components keep their own licenses. CommonLibSSE-NG, Magelight UI and Phantasm, in `external/`, are MIT. The Sovngarde font, by mjorka, is under the SIL Open Font License 1.1. The packages installed by vcpkg and npm carry their license with each package.
 
 ## Interface
 
