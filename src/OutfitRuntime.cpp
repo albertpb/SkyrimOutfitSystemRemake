@@ -403,6 +403,7 @@ void OutfitRuntime::Configure(const nlohmann::json& data)
         for (const auto& variant : outfit.value("variants", nlohmann::json::array())) {
             std::vector<RE::TESObjectARMO*> armor;
             for (const auto& item : variant.value("items", nlohmann::json::array())) {
+                if (item.value("hidden", false)) continue;
                 const auto text = item.value("formId", "");
                 RE::FormID id = 0;
                 const auto parsed = std::from_chars(text.data(), text.data() + text.size(), id, 16);

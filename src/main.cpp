@@ -813,6 +813,7 @@ namespace
         item["plugin"] = id->plugin;
         item["localId"] = HexIndex(id->localId, 3);
         item["available"] = available;
+        if (const auto hidden = source.find("hidden"); hidden != source.end() && *hidden == true) item["hidden"] = true;
         return item;
     }
 

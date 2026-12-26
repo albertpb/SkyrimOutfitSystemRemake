@@ -96,7 +96,8 @@ export function App() {
 
   const variantKey = (outfit: string, variant: string) => `${outfit}\u0000${variant}`;
   const selectedItems = selectedOutfit && selectedVariant ? variantItems[variantKey(selectedOutfit, selectedVariant)] ?? [] : [];
-  const previewItems = hoverPreview && hoveredItem && !selectedItems.some((item) => item.formId === hoveredItem.formId) ? [...selectedItems, hoveredItem] : selectedItems;
+  const wornItems = selectedItems.filter((item) => !item.hidden);
+  const previewItems = hoverPreview && hoveredItem && !wornItems.some((item) => item.formId === hoveredItem.formId) ? [...wornItems, hoveredItem] : wornItems;
   const previewFormIds = previewItems.filter((item) => item.available !== false).map((item) => item.formId);
   const previewItemFormIds = previewFormIds.join(",");
 
@@ -138,6 +139,12 @@ export function App() {
       const items = current[key] ?? [];
       return items.some((currentItem) => currentItem.formId === item.formId) ? current : { ...current, [key]: [...items, item] };
     });
+  };
+
+  const toggleItemHidden = (formId: string) => {
+    if (!selectedOutfit || !selectedVariant) return;
+    const key = variantKey(selectedOutfit, selectedVariant);
+    setVariantItems((current) => ({ ...current, [key]: (current[key] ?? []).map((item) => item.formId === formId ? { ...item, hidden: !item.hidden } : item) }));
   };
 
   const removeItem = (formId: string) => {
@@ -218,7 +225,7 @@ export function App() {
         <Sidebar screen={screen} onScreenChange={setScreen} />
         <section className="min-h-0 overflow-hidden">
           {screen === "options" && <OptionsPanel enabled={enabled} hoverPreview={hoverPreview} onEnabledChange={setEnabled} onHoverPreviewChange={(checked) => { setHoverPreview(checked); if (!checked) setHoveredItem(null); }} />}
-          {screen === "wardrobes" && <WardrobesPanel plugins={plugins} items={armorList.plugin === selectedPlugin ? armorList.items : []} outfits={outfits} variants={selectedOutfit ? outfitVariants[selectedOutfit] ?? ["Default"] : []} selectedOutfit={selectedOutfit} selectedVariant={selectedVariant} selectedPlugin={selectedPlugin} query={query} variantItems={selectedItems} preview={preview} previewSex={previewSex} onPreviewSexChange={setPreviewSex} onPreviewOrbit={(dx) => send("preview:orbit", { dx, dy: 0 })} onItemHover={hoverPreview ? setHoveredItem : () => undefined} onOutfitSelect={selectOutfit} onVariantSelect={setSelectedVariant} onPluginSelect={selectPlugin} onQueryChange={setQuery} onItemAdd={addItem} onItemRemove={removeItem} onOutfitAdd={() => setShowAddOutfit(true)} onOutfitRemove={() => setShowRemoveOutfit(true)} onVariantAdd={() => setShowAddVariant(true)} onVariantRemove={() => setShowRemoveVariant(true)} />}
+          {screen === "wardrobes" && <WardrobesPanel plugins={plugins} items={armorList.plugin === selectedPlugin ? armorList.items : []} outfits={outfits} variants={selectedOutfit ? outfitVariants[selectedOutfit] ?? ["Default"] : []} selectedOutfit={selectedOutfit} selectedVariant={selectedVariant} selectedPlugin={selectedPlugin} query={query} variantItems={selectedItems} preview={preview} previewSex={previewSex} onPreviewSexChange={setPreviewSex} onPreviewOrbit={(dx) => send("preview:orbit", { dx, dy: 0 })} onItemHover={hoverPreview ? setHoveredItem : () => undefined} onOutfitSelect={selectOutfit} onVariantSelect={setSelectedVariant} onPluginSelect={selectPlugin} onQueryChange={setQuery} onItemAdd={addItem} onItemHiddenToggle={toggleItemHidden} onItemRemove={removeItem} onOutfitAdd={() => setShowAddOutfit(true)} onOutfitRemove={() => setShowRemoveOutfit(true)} onVariantAdd={() => setShowAddVariant(true)} onVariantRemove={() => setShowRemoveVariant(true)} />}
           {screen === "add-npcs" && <AddNpcsPanel radius={npcRadius} onRadiusChange={setNpcRadius} npcs={nearbyNpcs} managedNpcIds={managedNpcs.map((npc) => npc.formId)} />}
           {screen === "managed-npcs" && <ManagedNpcsPanel npcs={managedNpcs} nearbyNpcs={nearbyNpcs} outfits={outfits.map((name) => ({ name, variants: outfitVariants[name] ?? ["Default"] }))} />}
         </section>

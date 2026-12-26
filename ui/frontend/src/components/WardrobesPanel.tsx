@@ -1,5 +1,5 @@
 import { Field } from "./Field";
-import { Layers3, Minus, PackageOpen, Plus, Puzzle, Search, Shirt, Weight, X } from "lucide-react";
+import { Eye, EyeOff, Layers3, Minus, PackageOpen, Plus, Puzzle, Search, Shirt, Weight, X } from "lucide-react";
 import { SkyrimSelect } from "./SkyrimSelect";
 import { OrnamentalCorners } from "./OrnamentalCorners";
 import { PreviewArrows } from "./PreviewArrows";
@@ -18,6 +18,8 @@ export interface ArmorInfo {
   localId?: string;
   /** false while the plugin that provides the item is not loaded. */
   available?: boolean;
+  /** Kept in the variant but not worn. */
+  hidden?: boolean;
   slot: string;
   type: string;
   weight: number;
@@ -31,7 +33,7 @@ interface PreviewState {
   reason?: string;
 }
 
-export function WardrobesPanel({ plugins, items, outfits, variants, selectedOutfit, selectedVariant, selectedPlugin, query, variantItems, preview, previewSex, onPreviewSexChange, onPreviewOrbit, onItemHover, onOutfitSelect, onVariantSelect, onPluginSelect, onQueryChange, onItemAdd, onItemRemove, onOutfitAdd, onOutfitRemove, onVariantAdd, onVariantRemove }: { plugins: PluginInfo[]; items: ArmorInfo[]; outfits: string[]; variants: string[]; selectedOutfit: string; selectedVariant: string; selectedPlugin: string; query: string; variantItems: ArmorInfo[]; preview: PreviewState; previewSex: PreviewSex; onPreviewSexChange: (sex: PreviewSex) => void; onPreviewOrbit: (dx: number) => void; onItemHover: (item: ArmorInfo | null) => void; onOutfitSelect: (outfit: string) => void; onVariantSelect: (variant: string) => void; onPluginSelect: (plugin: string) => void; onQueryChange: (query: string) => void; onItemAdd: (item: ArmorInfo) => void; onItemRemove: (formId: string) => void; onOutfitAdd: () => void; onOutfitRemove: () => void; onVariantAdd: () => void; onVariantRemove: () => void }) {
+export function WardrobesPanel({ plugins, items, outfits, variants, selectedOutfit, selectedVariant, selectedPlugin, query, variantItems, preview, previewSex, onPreviewSexChange, onPreviewOrbit, onItemHover, onOutfitSelect, onVariantSelect, onPluginSelect, onQueryChange, onItemAdd, onItemHiddenToggle, onItemRemove, onOutfitAdd, onOutfitRemove, onVariantAdd, onVariantRemove }: { plugins: PluginInfo[]; items: ArmorInfo[]; outfits: string[]; variants: string[]; selectedOutfit: string; selectedVariant: string; selectedPlugin: string; query: string; variantItems: ArmorInfo[]; preview: PreviewState; previewSex: PreviewSex; onPreviewSexChange: (sex: PreviewSex) => void; onPreviewOrbit: (dx: number) => void; onItemHover: (item: ArmorInfo | null) => void; onOutfitSelect: (outfit: string) => void; onVariantSelect: (variant: string) => void; onPluginSelect: (plugin: string) => void; onQueryChange: (query: string) => void; onItemAdd: (item: ArmorInfo) => void; onItemHiddenToggle: (formId: string) => void; onItemRemove: (formId: string) => void; onOutfitAdd: () => void; onOutfitRemove: () => void; onVariantAdd: () => void; onVariantRemove: () => void }) {
   const filteredItems = items.filter((item) => item.name.toLowerCase().includes(query.toLowerCase()));
   const visiblePlugins = plugins.filter((plugin) => plugin.armorCount > 0);
   const canAddItems = Boolean(selectedOutfit && selectedVariant);
@@ -71,9 +73,10 @@ export function WardrobesPanel({ plugins, items, outfits, variants, selectedOutf
           <p className="mb-6 text-[1.26rem] italic text-parchment/75">Double-click a plugin item to add it to this variant.</p>
           <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-2">
             {variantItems.length ? variantItems.map((item) => (
-              <article className={`item-card flex items-center gap-4 ${item.available === false ? "opacity-50" : ""}`} key={item.formId}>
-                <div className="item-thumbnail"><PackageOpen size={28} /></div>
-                <div className="min-w-0 flex-1"><h3 className="truncate text-[1.44rem]">{item.name}</h3><p className="text-[1.14rem] text-parchment/65">{item.available === false ? `Unavailable · ${item.plugin}` : item.slot}</p></div>
+              <article className="item-card flex items-center gap-4" key={item.formId}>
+                <div className={`item-thumbnail ${item.available === false || item.hidden ? "opacity-50" : ""}`}><PackageOpen size={28} /></div>
+                <div className={`min-w-0 flex-1 ${item.available === false || item.hidden ? "opacity-50" : ""}`}><h3 className="truncate text-[1.44rem]">{item.name}</h3><p className="text-[1.14rem] text-parchment/65">{item.available === false ? `Unavailable · ${item.plugin}` : item.hidden ? `Hidden · ${item.slot}` : item.slot}</p></div>
+                <button className="icon-button" onClick={() => onItemHiddenToggle(item.formId)} aria-pressed={Boolean(item.hidden)} aria-label={`Hide ${item.name}`} title={item.hidden ? "Show item" : "Hide item"}>{item.hidden ? <EyeOff size={18} /> : <Eye size={18} />}</button>
                 <button className="icon-button" onClick={() => onItemRemove(item.formId)} aria-label={`Remove ${item.name}`}><X size={20} /></button>
               </article>
             )) : <p className="empty-state">No items in this variant.</p>}
