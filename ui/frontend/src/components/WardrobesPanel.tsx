@@ -23,13 +23,15 @@ export interface ArmorInfo {
   weight: number;
 }
 
+export type PreviewSex = "female" | "male";
+
 interface PreviewState {
   state: "idle" | "opening" | "shown" | "waiting" | "ended" | "unavailable";
   imageUrl?: string;
   reason?: string;
 }
 
-export function WardrobesPanel({ plugins, items, outfits, variants, selectedOutfit, selectedVariant, selectedPlugin, query, variantItems, preview, onPreviewOrbit, onItemHover, onOutfitSelect, onVariantSelect, onPluginSelect, onQueryChange, onItemAdd, onItemRemove, onOutfitAdd, onOutfitRemove, onVariantAdd, onVariantRemove }: { plugins: PluginInfo[]; items: ArmorInfo[]; outfits: string[]; variants: string[]; selectedOutfit: string; selectedVariant: string; selectedPlugin: string; query: string; variantItems: ArmorInfo[]; preview: PreviewState; onPreviewOrbit: (dx: number) => void; onItemHover: (item: ArmorInfo | null) => void; onOutfitSelect: (outfit: string) => void; onVariantSelect: (variant: string) => void; onPluginSelect: (plugin: string) => void; onQueryChange: (query: string) => void; onItemAdd: (item: ArmorInfo) => void; onItemRemove: (formId: string) => void; onOutfitAdd: () => void; onOutfitRemove: () => void; onVariantAdd: () => void; onVariantRemove: () => void }) {
+export function WardrobesPanel({ plugins, items, outfits, variants, selectedOutfit, selectedVariant, selectedPlugin, query, variantItems, preview, previewSex, onPreviewSexChange, onPreviewOrbit, onItemHover, onOutfitSelect, onVariantSelect, onPluginSelect, onQueryChange, onItemAdd, onItemRemove, onOutfitAdd, onOutfitRemove, onVariantAdd, onVariantRemove }: { plugins: PluginInfo[]; items: ArmorInfo[]; outfits: string[]; variants: string[]; selectedOutfit: string; selectedVariant: string; selectedPlugin: string; query: string; variantItems: ArmorInfo[]; preview: PreviewState; previewSex: PreviewSex; onPreviewSexChange: (sex: PreviewSex) => void; onPreviewOrbit: (dx: number) => void; onItemHover: (item: ArmorInfo | null) => void; onOutfitSelect: (outfit: string) => void; onVariantSelect: (variant: string) => void; onPluginSelect: (plugin: string) => void; onQueryChange: (query: string) => void; onItemAdd: (item: ArmorInfo) => void; onItemRemove: (formId: string) => void; onOutfitAdd: () => void; onOutfitRemove: () => void; onVariantAdd: () => void; onVariantRemove: () => void }) {
   const filteredItems = items.filter((item) => item.name.toLowerCase().includes(query.toLowerCase()));
   const visiblePlugins = plugins.filter((plugin) => plugin.armorCount > 0);
   const canAddItems = Boolean(selectedOutfit && selectedVariant);
@@ -55,6 +57,9 @@ export function WardrobesPanel({ plugins, items, outfits, variants, selectedOutf
             {preview.state === "shown" && preview.imageUrl && <img className="absolute inset-0 h-full w-full -translate-y-[15px] object-cover" src={preview.imageUrl} alt="Player character preview" draggable={false} />}
             {preview.state !== "shown" && <p className="relative max-w-[15rem] text-center text-[1.1rem] text-parchment/70">{preview.state === "opening" ? "Loading player preview..." : preview.state === "unavailable" ? "Phantasm is not available." : preview.state === "waiting" ? "Preview is waiting for the renderer." : "Player preview is unavailable."}</p>}
             <p className="relative mt-auto pb-16 text-center text-[1.38rem] uppercase tracking-[0.18em] text-gold/80">3D character preview</p>
+            <div className="preview-sex" role="group" aria-label="Preview body">
+              {(["female", "male"] as const).map((sex) => <button key={sex} type="button" aria-pressed={previewSex === sex} onClick={() => onPreviewSexChange(sex)}>{sex === "female" ? "Female" : "Male"}</button>)}
+            </div>
             <PreviewArrows onOrbit={onPreviewOrbit} />
           </div>
         </section>

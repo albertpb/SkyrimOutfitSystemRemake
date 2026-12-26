@@ -577,6 +577,28 @@ body {
   position: absolute;
   width: 2.3rem;
 }
+.preview-sex {
+  border: 1px solid #78603e;
+  border-radius: 0.35rem;
+  display: flex;
+  overflow: hidden;
+  position: absolute;
+  right: 1.25rem;
+  top: 1.2rem;
+}
+.preview-sex button {
+  background: rgb(36 28 20 / 88%);
+  color: #eadbc4;
+  font-size: 1.1rem;
+  padding: 0.35rem 0.8rem;
+}
+.preview-sex button:hover {
+  color: #e0aa58;
+}
+.preview-sex button[aria-pressed="true"] {
+  background: #78603e;
+  color: #fff3dc;
+}
 
 .item-card,
 .plugin-item {

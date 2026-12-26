@@ -47,7 +47,10 @@ namespace
     PHANTASM_API::ClientId g_phantasmClient = 0;
     PHANTASM_API::ViewId g_previewView = 0;
     PHANTASM_API::ViewId g_npcPreviewView = 0;
-    RE::ActorHandle g_previewActor;
+    // One preview actor per sex, indexed by PreviewSex; g_previewSex is the one on show.
+    enum PreviewSex : std::size_t { kPreviewFemale, kPreviewMale, kPreviewSexCount };
+    std::array<RE::ActorHandle, kPreviewSexCount> g_previewActors;
+    PreviewSex g_previewSex = kPreviewFemale;
     // True while the wardrobe is on screen, whether or not a view is currently drawing.
     bool g_previewWanted = false;
     std::vector<RE::FormID> g_previewEquipment;
@@ -55,6 +58,7 @@ namespace
         { "enabled", true },
         { "outfits", nlohmann::json::array() },
         { "hoverPreview", false },
+        { "previewSex", "female" },
         { "managedNpcs", nlohmann::json::array() }
     };
     std::uint32_t g_npcPortraitGeneration = 0;
@@ -65,7 +69,8 @@ namespace
     constexpr int kOutfitFormatVersion = 2;
 
     constexpr std::string_view kPluginFile = "SkyrimOutfitSystemRemake.esp";
-    constexpr RE::FormID kPreviewActorLocalId = 0x00000D62;
+    // DummyOutfit has its own FaceGen files. DummyOutfitMale takes its traits, face included, from a Skyrim.esm template.
+    constexpr std::array<RE::FormID, kPreviewSexCount> kPreviewActorLocalIds{ 0x00000D62, 0x00000D63 };
 
     std::filesystem::path OutfitFile()
     {
@@ -422,13 +427,13 @@ namespace
     // Hides the preview actor and keeps it for the next preview.
     void RetirePreviewActor()
     {
-        const auto handle = g_previewActor;
+        const auto handle = g_previewActors[g_previewSex];
         const auto actor = handle.get();
         if (!actor) return;
         OutfitRuntime::ClearPreviewOutfit(actor->GetFormID());
         // Phantasm closes its view in a later game task, so let that run before the actor goes away.
         PostToGame([handle] {
-            if (g_previewWanted && handle == g_previewActor) return;  // reopened meanwhile
+            if (g_previewWanted && handle == g_previewActors[g_previewSex]) return;  // reopened meanwhile
             if (const auto retired = handle.get()) DisablePreviewActor(*retired);
         });
     }
@@ -436,7 +441,7 @@ namespace
     // The actor of the open preview. Its 3D may still be loading: Phantasm waits for it.
     RE::Actor* PreviewActor()
     {
-        const auto actor = g_previewActor.get();
+        const auto actor = g_previewActors[g_previewSex].get();
         return actor && !actor->IsDeleted() ? actor.get() : nullptr;
     }
 
@@ -444,7 +449,7 @@ namespace
     {
         auto* player = RE::PlayerCharacter::GetSingleton();
         auto* data = RE::TESDataHandler::GetSingleton();
-        auto* base = data ? data->LookupForm<RE::TESNPC>(kPreviewActorLocalId, kPluginFile) : nullptr;
+        auto* base = data ? data->LookupForm<RE::TESNPC>(kPreviewActorLocalIds[g_previewSex], kPluginFile) : nullptr;
         if (!player || !data || !base || !player->GetParentCell()) return nullptr;
 
         // Keep the renderer actor in the loaded cell but far away horizontally. A vertical offset is resolved by the
@@ -464,6 +469,10 @@ namespace
             }
             return existing;
         }
+        // A mod can change the template's face, so the body takes its skin tone from there and not from our record.
+        if (const auto* face = base->baseTemplateForm ? base->baseTemplateForm->As<RE::TESNPC>() : nullptr) {
+            base->bodyTintColor = face->bodyTintColor;
+        }
         const auto handle = data->CreateReferenceAtLocation(base, location, player->GetAngle(), player->GetParentCell(),
             player->GetWorldspace(), nullptr, nullptr, RE::ObjectRefHandle(), false, true);
         auto reference = handle.get();
@@ -472,7 +481,7 @@ namespace
             SKSE::log::warn("Could not create the DummyOutfit preview actor");
             return nullptr;
         }
-        g_previewActor = actor->CreateRefHandle();
+        g_previewActors[g_previewSex] = actor->CreateRefHandle();
         // Reapply the off-scene transform without attaching a controller that can move it back into view.
         actor->SetPosition(location, false);
         actor->EnableAI(false);
@@ -531,7 +540,7 @@ namespace
         auto* actor = AcquirePreviewActor();
         if (!actor) {
             SendPreviewState("unavailable", {}, "preview-actor-unavailable");
-            SKSE::log::warn("Preview actor {}:{:08X} is unavailable", kPluginFile, kPreviewActorLocalId);
+            SKSE::log::warn("Preview actor {}:{:08X} is unavailable", kPluginFile, kPreviewActorLocalIds[g_previewSex]);
             return;
         }
         OutfitRuntime::SetPreviewOutfit(actor->GetFormID(), g_previewEquipment);
@@ -553,6 +562,23 @@ namespace
         g_previewView = 0;
         RetirePreviewActor();
         SendPreviewState("idle");
+    }
+
+    void SetPreviewSex(PreviewSex sex)
+    {
+        if (sex == g_previewSex) return;
+        if (g_phantasm && g_previewView) g_phantasm->CloseView(g_previewView);
+        g_previewView = 0;
+        RetirePreviewActor();
+        g_previewSex = sex;
+        if (g_previewWanted) ProcessPreviewOpen();
+    }
+
+    void OnPreviewSetSex(MAGELIGHT_API::ViewId, const char* argument, void*)
+    {
+        const auto parsed = nlohmann::json::parse(argument ? argument : "", nullptr, false);
+        if (!parsed.is_object() || !parsed.contains("sex")) return;
+        PostToGame([sex = parsed["sex"] == "male" ? kPreviewMale : kPreviewFemale] { SetPreviewSex(sex); });
     }
 
     void CloseNpcPreview()
@@ -868,11 +894,13 @@ namespace
             { "enabled", true },
             { "outfits", nlohmann::json::array() },
             { "hoverPreview", false },
+            { "previewSex", "female" },
             { "managedNpcs", nlohmann::json::array() }
         };
         if (!input.is_object()) return output;
         if (input.contains("enabled") && input["enabled"].is_boolean()) output["enabled"] = input["enabled"];
         if (input.contains("hoverPreview") && input["hoverPreview"].is_boolean()) output["hoverPreview"] = input["hoverPreview"];
+        if (input.contains("previewSex") && input["previewSex"] == "male") output["previewSex"] = "male";
         std::unordered_set<std::string> npcIds;
         const auto managedNpcs = input.value("managedNpcs", nlohmann::json::array());
         if (managedNpcs.is_array()) for (const auto& sourceNpc : managedNpcs) {
@@ -1094,14 +1122,14 @@ namespace
         const auto* base = actor.GetActorBase();
         const auto* source = base ? base->GetFile(0) : nullptr;
         return source && _stricmp(source->GetFilename().data(), kPluginFile.data()) == 0 &&
-            base->GetLocalFormID() == kPreviewActorLocalId;
+            std::ranges::find(kPreviewActorLocalIds, base->GetLocalFormID()) != kPreviewActorLocalIds.end();
     }
 
-    // Adopts one of the preview actors stored in the loaded game, so that saves never gain a second one, and disables
-    // the rest: earlier versions could leave several.
+    // Adopts one of the preview actors stored in the loaded game, one per sex so that saves never gain more, and
+    // disables the rest: earlier versions could leave several.
     void RemoveStalePreviewDummies()
     {
-        g_previewActor.reset();
+        g_previewActors.fill({});
         std::vector<RE::FormID> stale;
         {
             const auto& [forms, lock] = RE::TESForm::GetAllForms();
@@ -1117,7 +1145,8 @@ namespace
             auto* actor = RE::TESForm::LookupByID<RE::Actor>(id);
             if (!actor || actor->IsDeleted()) continue;
             DisablePreviewActor(*actor);
-            if (!g_previewActor) g_previewActor = actor->CreateRefHandle();
+            auto& adopted = g_previewActors[actor->GetActorBase()->GetLocalFormID() == kPreviewActorLocalIds[kPreviewMale] ? kPreviewMale : kPreviewFemale];
+            if (!adopted) adopted = actor->CreateRefHandle();
         }
         if (!stale.empty()) SKSE::log::info("Found {} stored DummyOutfit reference(s)", stale.size());
     }
@@ -1133,7 +1162,7 @@ namespace
             if (!actor || !IsPreviewDummy(*actor)) return RE::BSEventNotifyControl::kContinue;
             // The current actor also attaches, before its handle is stored; by the time this runs it is known.
             PostToGame([handle = actor->CreateRefHandle()] {
-                if (handle == g_previewActor) return;
+                if (std::ranges::find(g_previewActors, handle) != g_previewActors.end()) return;
                 if (const auto stale = handle.get()) DisablePreviewActor(*stale);
             });
             return RE::BSEventNotifyControl::kContinue;
@@ -1563,6 +1592,7 @@ namespace
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "preview:orbit", &OnPreviewOrbit, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "preview:refresh", &OnPreviewRefresh, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "preview:set-items", &OnPreviewSetItems, nullptr);
+        g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "preview:set-sex", &OnPreviewSetSex, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "wardrobe:close", &OnWardrobeClose, nullptr);
         g_magelight.onClose(g_wardrobeView, &OnWardrobeHidden);
         SendPluginList(g_wardrobeView);

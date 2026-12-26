@@ -18,7 +18,7 @@ cmake --build --preset release
 
 The DLL is written to `dist/Data/SKSE/Plugins/`.
 
-The preview actor's plugin and FaceGen files are kept in `assets/Data`. The build does not deploy them: copy that folder over `dist/Data` for a clean `dist`, and copy the files back after editing them in the Creation Kit.
+The preview actors' plugin and FaceGen files are kept in `assets/Data`. The build does not deploy them: copy that folder over `dist/Data` for a clean `dist`, and copy the files back after editing them in the Creation Kit.
 
 ## Credits
 
