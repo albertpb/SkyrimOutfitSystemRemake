@@ -41,7 +41,9 @@ export function App() {
   const [selectedVariant, setSelectedVariant] = useState("");
   const [showAddOutfit, setShowAddOutfit] = useState(false);
   const [showAddVariant, setShowAddVariant] = useState(false);
+  const [showRenameOutfit, setShowRenameOutfit] = useState(false);
   const [showRemoveOutfit, setShowRemoveOutfit] = useState(false);
+  const [showRenameVariant, setShowRenameVariant] = useState(false);
   const [showRemoveVariant, setShowRemoveVariant] = useState(false);
   const [selectedPlugin, setSelectedPlugin] = useState("");
   const [variantItems, setVariantItems] = useState<Record<string, ArmorInfo[]>>({});
@@ -168,6 +170,21 @@ export function App() {
     setSelectedVariant(outfitVariants[name]?.[0] ?? "Default");
   };
 
+  const updateAssignments = (update: (assignment: ManagedNpc["world"]) => ManagedNpc["world"]) =>
+    setManagedNpcs((current) => current.map((npc) => ({ ...npc, world: update(npc.world), town: update(npc.town), cities: update(npc.cities), dungeons: update(npc.dungeons), combat: update(npc.combat) })));
+
+  // Variants, items and NPC assignments all refer to the outfit by name, so they move together in a single save.
+  const renameOutfit = (name: string) => {
+    setShowRenameOutfit(false);
+    if (!selectedOutfit || name === selectedOutfit || outfits.includes(name)) return;
+    const oldPrefix = variantKey(selectedOutfit, "");
+    setOutfits((current) => current.map((outfit) => outfit === selectedOutfit ? name : outfit));
+    setOutfitVariants((current) => Object.fromEntries(Object.entries(current).map(([outfit, variants]) => [outfit === selectedOutfit ? name : outfit, variants])));
+    setVariantItems((current) => Object.fromEntries(Object.entries(current).map(([key, items]) => [key.startsWith(oldPrefix) ? variantKey(name, key.slice(oldPrefix.length)) : key, items])));
+    updateAssignments((assignment) => assignment.outfit === selectedOutfit ? { ...assignment, outfit: name } : assignment);
+    setSelectedOutfit(name);
+  };
+
   const removeOutfit = () => {
     if (!selectedOutfit) return;
     setOutfits((current) => current.filter((outfit) => outfit !== selectedOutfit));
@@ -198,6 +215,17 @@ export function App() {
     send("variant:add", { outfit: selectedOutfit, name });
   };
 
+  const renameVariant = (name: string) => {
+    setShowRenameVariant(false);
+    const variants = outfitVariants[selectedOutfit] ?? [];
+    if (!selectedVariant || selectedVariant === "Default" || variants.includes(name)) return;
+    const oldKey = variantKey(selectedOutfit, selectedVariant);
+    setOutfitVariants((current) => ({ ...current, [selectedOutfit]: (current[selectedOutfit] ?? []).map((variant) => variant === selectedVariant ? name : variant) }));
+    setVariantItems((current) => Object.fromEntries(Object.entries(current).map(([key, items]) => [key === oldKey ? variantKey(selectedOutfit, name) : key, items])));
+    updateAssignments((assignment) => assignment.outfit === selectedOutfit && assignment.variant === selectedVariant ? { ...assignment, variant: name } : assignment);
+    setSelectedVariant(name);
+  };
+
   const removeVariant = () => {
     if (!selectedOutfit || !selectedVariant || selectedVariant === "Default") return;
     setOutfitVariants((current) => ({
@@ -225,21 +253,23 @@ export function App() {
         <Sidebar screen={screen} onScreenChange={setScreen} />
         <section className="min-h-0 overflow-hidden">
           {screen === "options" && <OptionsPanel enabled={enabled} hoverPreview={hoverPreview} onEnabledChange={setEnabled} onHoverPreviewChange={(checked) => { setHoverPreview(checked); if (!checked) setHoveredItem(null); }} />}
-          {screen === "wardrobes" && <WardrobesPanel plugins={plugins} items={armorList.plugin === selectedPlugin ? armorList.items : []} outfits={outfits} variants={selectedOutfit ? outfitVariants[selectedOutfit] ?? ["Default"] : []} selectedOutfit={selectedOutfit} selectedVariant={selectedVariant} selectedPlugin={selectedPlugin} query={query} variantItems={selectedItems} preview={preview} previewSex={previewSex} onPreviewSexChange={setPreviewSex} onPreviewOrbit={(dx) => send("preview:orbit", { dx, dy: 0 })} onItemHover={hoverPreview ? setHoveredItem : () => undefined} onOutfitSelect={selectOutfit} onVariantSelect={setSelectedVariant} onPluginSelect={selectPlugin} onQueryChange={setQuery} onItemAdd={addItem} onItemHiddenToggle={toggleItemHidden} onItemRemove={removeItem} onOutfitAdd={() => setShowAddOutfit(true)} onOutfitRemove={() => setShowRemoveOutfit(true)} onVariantAdd={() => setShowAddVariant(true)} onVariantRemove={() => setShowRemoveVariant(true)} />}
+          {screen === "wardrobes" && <WardrobesPanel plugins={plugins} items={armorList.plugin === selectedPlugin ? armorList.items : []} outfits={outfits} variants={selectedOutfit ? outfitVariants[selectedOutfit] ?? ["Default"] : []} selectedOutfit={selectedOutfit} selectedVariant={selectedVariant} selectedPlugin={selectedPlugin} query={query} variantItems={selectedItems} preview={preview} previewSex={previewSex} onPreviewSexChange={setPreviewSex} onPreviewOrbit={(dx) => send("preview:orbit", { dx, dy: 0 })} onItemHover={hoverPreview ? setHoveredItem : () => undefined} onOutfitSelect={selectOutfit} onVariantSelect={setSelectedVariant} onPluginSelect={selectPlugin} onQueryChange={setQuery} onItemAdd={addItem} onItemHiddenToggle={toggleItemHidden} onItemRemove={removeItem} onOutfitAdd={() => setShowAddOutfit(true)} onOutfitRename={() => setShowRenameOutfit(true)} onOutfitRemove={() => setShowRemoveOutfit(true)} onVariantAdd={() => setShowAddVariant(true)} onVariantRename={() => setShowRenameVariant(true)} onVariantRemove={() => setShowRemoveVariant(true)} />}
           {screen === "add-npcs" && <AddNpcsPanel radius={npcRadius} onRadiusChange={setNpcRadius} npcs={nearbyNpcs} managedNpcIds={managedNpcs.map((npc) => npc.formId)} />}
           {screen === "managed-npcs" && <ManagedNpcsPanel npcs={managedNpcs} nearbyNpcs={nearbyNpcs} outfits={outfits.map((name) => ({ name, variants: outfitVariants[name] ?? ["Default"] }))} />}
         </section>
       </div>
-      {showAddOutfit && <TextInputModal title="Create outfit" label="Outfit name" placeholder="Enter a name..." confirmLabel="Create" onConfirm={addOutfit} onClose={() => setShowAddOutfit(false)} />}
+      {showAddOutfit && <TextInputModal title="Create outfit" label="Outfit name" takenNames={outfits} placeholder="Enter a name..." confirmLabel="Create" onConfirm={addOutfit} onClose={() => setShowAddOutfit(false)} />}
+      {showRenameOutfit && selectedOutfit && <TextInputModal title="Rename outfit" label="Outfit name" confirmLabel="Rename" initialValue={selectedOutfit} takenNames={outfits.filter((name) => name !== selectedOutfit)} onConfirm={renameOutfit} onClose={() => setShowRenameOutfit(false)} />}
       {showRemoveOutfit && selectedOutfit && <ConfirmRemovalModal title="Remove outfit" onConfirm={removeOutfit} onClose={() => setShowRemoveOutfit(false)}>
         <p>Remove <strong>{selectedOutfit}</strong> and all its variants? This cannot be undone.</p>
         {usersWarning(countUsers(({ outfit }) => outfit === selectedOutfit))}
       </ConfirmRemovalModal>}
+      {showRenameVariant && selectedVariant && <TextInputModal title="Rename variant" label="Variant name" confirmLabel="Rename" initialValue={selectedVariant} takenNames={(outfitVariants[selectedOutfit] ?? []).filter((name) => name !== selectedVariant)} onConfirm={renameVariant} onClose={() => setShowRenameVariant(false)} />}
       {showRemoveVariant && selectedOutfit && selectedVariant && <ConfirmRemovalModal title="Remove variant" onConfirm={removeVariant} onClose={() => setShowRemoveVariant(false)}>
         <p>Remove the variant <strong>{selectedVariant}</strong> from <strong>{selectedOutfit}</strong>? This cannot be undone.</p>
         {usersWarning(countUsers(({ outfit, variant }) => outfit === selectedOutfit && variant === selectedVariant))}
       </ConfirmRemovalModal>}
-      {showAddVariant && <TextInputModal title="Create variant" label="Variant name" placeholder="Enter a name..." confirmLabel="Create" onConfirm={addVariant} onClose={() => setShowAddVariant(false)} />}
+      {showAddVariant && <TextInputModal title="Create variant" label="Variant name" takenNames={outfitVariants[selectedOutfit] ?? []} placeholder="Enter a name..." confirmLabel="Create" onConfirm={addVariant} onClose={() => setShowAddVariant(false)} />}
     </main>
   );
 }

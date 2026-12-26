@@ -281,6 +281,10 @@ body {
   border-color: #d5a45e;
   box-shadow: 0 0 0 1px #d5a45e55;
 }
+.modal-error {
+  color: #e58a78;
+  font-size: 1.1rem;
+}
 .modal-actions {
   display: flex;
   gap: 0.8rem;
