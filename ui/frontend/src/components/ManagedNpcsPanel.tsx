@@ -121,10 +121,10 @@ export function ManagedNpcsPanel({ npcs, nearbyNpcs, outfits }: { npcs: ManagedN
             const assignment = selectedNpc[key];
             const selectedValue = assignment?.outfit ? JSON.stringify(assignment) : "";
             const validValue = outfitOptions.some((option) => option.value === selectedValue) ? selectedValue : "";
-            return <div className="managed-world-field" key={key}><span>{label}</span><SkyrimSelect options={outfitOptions} value={validValue} placeholder="Select an outfit" onChange={(value) => updateNpc({ [key]: parseAssignment(value) })} /></div>;
+            return <div className="managed-world-field" key={key}><span>{label}</span><SkyrimSelect options={outfitOptions} value={validValue} placeholder="Select an outfit" searchable searchPlaceholder="Search outfits..." onChange={(value) => updateNpc({ [key]: parseAssignment(value) })} /></div>;
           })}
           <h2 className="managed-location-heading">By Behaviour</h2>
-          <div className="managed-world-field"><span>Combat</span><SkyrimSelect options={outfitOptions} value={selectedNpc.combat?.outfit && outfitOptions.some((option) => option.value === JSON.stringify(selectedNpc.combat)) ? JSON.stringify(selectedNpc.combat) : ""} placeholder="Select an outfit" onChange={(value) => updateNpc({ combat: parseAssignment(value) })} /></div>
+          <div className="managed-world-field"><span>Combat</span><SkyrimSelect options={outfitOptions} value={selectedNpc.combat?.outfit && outfitOptions.some((option) => option.value === JSON.stringify(selectedNpc.combat)) ? JSON.stringify(selectedNpc.combat) : ""} placeholder="Select an outfit" searchable searchPlaceholder="Search outfits..." onChange={(value) => updateNpc({ combat: parseAssignment(value) })} /></div>
         </div>}
       </section>
     </div>
