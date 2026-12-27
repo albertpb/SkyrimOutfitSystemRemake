@@ -7,7 +7,12 @@ import { PreviewArrows } from "./PreviewArrows";
 import type { NearbyNpc } from "./AddNpcsPanel";
 import { SkyrimSelect, type SkyrimSelectOption } from "./SkyrimSelect";
 
-export interface ManagedNpc {
+export interface OutfitAssignment { outfit: string; variant: string; }
+
+export const assignmentKeys = ["global", "world", "town", "cities", "dungeons", "combat"] as const;
+type AssignmentKey = typeof assignmentKeys[number];
+
+export interface ManagedNpc extends Record<AssignmentKey, OutfitAssignment> {
   formId: string;
   baseId: string;
   plugin?: string;
@@ -15,16 +20,9 @@ export interface ManagedNpc {
   available?: boolean;
   name: string;
   enabled: boolean;
-  world: { outfit: string; variant: string };
-  town: { outfit: string; variant: string };
-  cities: { outfit: string; variant: string };
-  dungeons: { outfit: string; variant: string };
-  combat: { outfit: string; variant: string };
 }
 
-type OutfitAssignment = ManagedNpc["world"];
-type AssignmentKey = "world" | "town" | "cities" | "dungeons" | "combat";
-const assignmentFields: Array<{ key: AssignmentKey; label: string }> = [
+const locationFields: Array<{ key: AssignmentKey; label: string }> = [
   { key: "world", label: "World" },
   { key: "town", label: "Town" },
   { key: "cities", label: "Cities" },
@@ -87,6 +85,13 @@ export function ManagedNpcsPanel({ npcs, nearbyNpcs, outfits }: { npcs: ManagedN
     if (selectedNpc) send("npcs:update", { formId: selectedNpc.formId, ...changes });
   };
 
+  const assignmentField = (key: AssignmentKey, label: string) => {
+    const assignment = selectedNpc?.[key];
+    const selectedValue = assignment?.outfit ? JSON.stringify({ outfit: assignment.outfit, variant: assignment.variant }) : "";
+    const validValue = outfitOptions.some((option) => option.value === selectedValue) ? selectedValue : "";
+    return <div className="managed-world-field" key={key}><span>{label}</span><SkyrimSelect options={outfitOptions} value={validValue} placeholder="Select an outfit" searchable searchPlaceholder="Search outfits..." onChange={(value) => updateNpc({ [key]: parseAssignment(value) })} /></div>;
+  };
+
   return <>
     <div className="npc-panel-grid h-full min-h-0 gap-3 p-3">
       <section className="ornamental-panel npc-list-panel flex min-h-0 flex-col p-4">
@@ -116,15 +121,13 @@ export function ManagedNpcsPanel({ npcs, nearbyNpcs, outfits }: { npcs: ManagedN
         <OrnamentalCorners />
         {selectedNpc && <div className="managed-npc-settings">
           <label className="managed-enabled"><input className="checkbox checkbox-warning" type="checkbox" checked={selectedNpc.enabled ?? true} onChange={(event) => updateNpc({ enabled: event.target.checked })} /><span>Enabled</span></label>
+          <h2 className="managed-location-heading">Always</h2>
+          {assignmentField("global", "Global")}
+          <p className="managed-field-hint">Worn over every other outfit. Its items replace those in the same slots.</p>
           <h2 className="managed-location-heading">By Locations</h2>
-          {assignmentFields.map(({ key, label }) => {
-            const assignment = selectedNpc[key];
-            const selectedValue = assignment?.outfit ? JSON.stringify(assignment) : "";
-            const validValue = outfitOptions.some((option) => option.value === selectedValue) ? selectedValue : "";
-            return <div className="managed-world-field" key={key}><span>{label}</span><SkyrimSelect options={outfitOptions} value={validValue} placeholder="Select an outfit" searchable searchPlaceholder="Search outfits..." onChange={(value) => updateNpc({ [key]: parseAssignment(value) })} /></div>;
-          })}
+          {locationFields.map(({ key, label }) => assignmentField(key, label))}
           <h2 className="managed-location-heading">By Behaviour</h2>
-          <div className="managed-world-field"><span>Combat</span><SkyrimSelect options={outfitOptions} value={selectedNpc.combat?.outfit && outfitOptions.some((option) => option.value === JSON.stringify(selectedNpc.combat)) ? JSON.stringify(selectedNpc.combat) : ""} placeholder="Select an outfit" searchable searchPlaceholder="Search outfits..." onChange={(value) => updateNpc({ combat: parseAssignment(value) })} /></div>
+          {assignmentField("combat", "Combat")}
         </div>}
       </section>
     </div>

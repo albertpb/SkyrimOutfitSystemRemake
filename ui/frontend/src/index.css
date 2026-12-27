@@ -723,8 +723,11 @@ body {
 .managed-enabled .checkbox { height: 1.7rem; width: 1.7rem; }
 .managed-location-heading { border-bottom: 1px solid rgb(213 164 94 / 25%); color: #e4ba7d; font-size: 1.45rem; font-weight: 400; margin: 0; padding-bottom: .65rem; }
 .managed-world-field { align-items: center; display: grid; gap: 1rem; grid-template-columns: 7rem minmax(0, 1fr); }
+.managed-field-hint { color: rgb(234 219 196 / 65%); font-size: 1.05rem; margin: -.8rem 0 0; }
 .managed-world-field > span { color: #d9c6a9; font-size: 1.3rem; }
 .managed-world-field .skyrim-dropdown-menu { z-index: 60; }
+/* The last list would not fit below its selector. */
+.managed-world-field:last-child .skyrim-dropdown-menu { bottom: calc(100% + 0.3rem); top: auto; }
 .confirm-removal-modal p { color: #decdb5; font-size: 1.25rem; margin: .5rem 0; }
 .confirm-removal-modal strong { color: #e4ba7d; }
 .confirm-removal-button { align-items: center; display: inline-flex; gap: .45rem; justify-content: center; }

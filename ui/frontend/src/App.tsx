@@ -3,7 +3,7 @@ import { useChannel, useSend, useUIMode } from "@magelight/react";
 import { ConfirmRemovalModal } from "./components/ConfirmRemovalModal";
 import { OptionsPanel } from "./components/OptionsPanel";
 import { AddNpcsPanel, type NearbyNpc } from "./components/AddNpcsPanel";
-import { ManagedNpcsPanel, type ManagedNpc } from "./components/ManagedNpcsPanel";
+import { ManagedNpcsPanel, assignmentKeys, type ManagedNpc, type OutfitAssignment } from "./components/ManagedNpcsPanel";
 import { Sidebar } from "./components/Sidebar";
 import { TextInputModal } from "./components/TextInputModal";
 import type { Screen } from "./components/types";
@@ -170,8 +170,8 @@ export function App() {
     setSelectedVariant(outfitVariants[name]?.[0] ?? "Default");
   };
 
-  const updateAssignments = (update: (assignment: ManagedNpc["world"]) => ManagedNpc["world"]) =>
-    setManagedNpcs((current) => current.map((npc) => ({ ...npc, world: update(npc.world), town: update(npc.town), cities: update(npc.cities), dungeons: update(npc.dungeons), combat: update(npc.combat) })));
+  const updateAssignments = (update: (assignment: OutfitAssignment) => OutfitAssignment) =>
+    setManagedNpcs((current) => current.map((npc) => ({ ...npc, ...Object.fromEntries(assignmentKeys.map((key) => [key, update(npc[key])])) })));
 
   // Variants, items and NPC assignments all refer to the outfit by name, so they move together in a single save.
   const renameOutfit = (name: string) => {
@@ -200,8 +200,8 @@ export function App() {
     setSelectedVariant("");
     setShowRemoveOutfit(false);
   };
-  const countUsers = (matches: (assignment: ManagedNpc["world"]) => boolean) =>
-    managedNpcs.filter((npc) => [npc.world, npc.town, npc.cities, npc.dungeons, npc.combat].some((assignment) => assignment && matches(assignment))).length;
+  const countUsers = (matches: (assignment: OutfitAssignment) => boolean) =>
+    managedNpcs.filter((npc) => assignmentKeys.some((key) => matches(npc[key]))).length;
   const usersWarning = (count: number) => count > 0 && <p>{count === 1 ? "1 managed character uses it and will lose it." : `${count} managed characters use it and will lose it.`}</p>;
 
   const addVariant = (name: string) => {

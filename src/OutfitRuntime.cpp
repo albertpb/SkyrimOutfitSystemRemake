@@ -71,6 +71,39 @@ namespace
         return race && race->data.flags.any(RE::RACE_DATA::Flag::kPlayable, RE::RACE_DATA::Flag::kFaceGenHead);
     }
 
+    std::vector<RE::TESObjectARMO*> WornArmor(RE::Actor& actor)
+    {
+        std::vector<RE::TESObjectARMO*> worn;
+        // Runs while the actor is being drawn, so an inventory that does not exist yet must not be created here.
+        const auto* changes = actor.GetInventoryChanges(true);
+        if (!changes || !changes->entryList) return worn;
+        for (auto* entry : *changes->entryList) {
+            auto* armor = entry && entry->object ? entry->object->As<RE::TESObjectARMO>() : nullptr;
+            if (armor && entry->IsWorn()) worn.push_back(armor);
+        }
+        return worn;
+    }
+
+    using Contexts = decltype(ActorAssignment::contexts);
+
+    const std::vector<RE::TESObjectARMO*>* FindOutfit(const Contexts& contexts, std::string_view context)
+    {
+        const auto match = contexts.find(std::string(context));
+        return match != contexts.end() && !match->second.empty() ? &match->second : nullptr;
+    }
+
+    // The outfit for the actor's current situation.
+    const std::vector<RE::TESObjectARMO*>* FindActiveOutfit(RE::Actor& actor, const Contexts& contexts)
+    {
+        if (actor.IsInCombat()) if (const auto* result = FindOutfit(contexts, "combat")) return result;
+        auto* location = actor.GetCurrentLocation();
+        if (LocationHasKeyword(location, "LocTypeCity")) if (const auto* result = FindOutfit(contexts, "cities")) return result;
+        if (LocationHasKeyword(location, "LocTypeTown")) if (const auto* result = FindOutfit(contexts, "town")) return result;
+        if (LocationHasKeyword(location, "LocTypeDungeon")) if (const auto* result = FindOutfit(contexts, "dungeons")) return result;
+        return FindOutfit(contexts, "world");
+    }
+
+    // An empty result leaves the actor's own armor on show.
     std::vector<RE::TESObjectARMO*> ResolveVisualArmor(RE::Actor& actor)
     {
         std::shared_lock lock(g_assignmentLock);
@@ -79,17 +112,18 @@ namespace
         const auto found = g_assignments.find(actor.GetFormID());
         if (found == g_assignments.end() || !found->second.enabled || !CanWearOutfit(actor)) return {};
         const auto& contexts = found->second.contexts;
-        const auto assigned = [&](std::string_view context) -> const std::vector<RE::TESObjectARMO*>* {
-            const auto match = contexts.find(std::string(context));
-            return match != contexts.end() && !match->second.empty() ? &match->second : nullptr;
-        };
-        if (actor.IsInCombat()) if (const auto* result = assigned("combat")) return *result;
-        auto* location = actor.GetCurrentLocation();
-        if (LocationHasKeyword(location, "LocTypeCity")) if (const auto* result = assigned("cities")) return *result;
-        if (LocationHasKeyword(location, "LocTypeTown")) if (const auto* result = assigned("town")) return *result;
-        if (LocationHasKeyword(location, "LocTypeDungeon")) if (const auto* result = assigned("dungeons")) return *result;
-        if (const auto* result = assigned("world")) return *result;
-        return {};
+        const auto* active = FindActiveOutfit(actor, contexts);
+        const auto* global = FindOutfit(contexts, "global");
+        if (!global) return active ? *active : std::vector<RE::TESObjectARMO*>{};
+
+        // The global outfit goes over the active one, or over the real armor when there is none, and replaces every
+        // piece that shares a slot with it.
+        auto armor = active ? *active : WornArmor(actor);
+        std::uint32_t globalSlots = 0;
+        for (const auto* item : *global) globalSlots |= static_cast<std::uint32_t>(item->GetSlotMask());
+        std::erase_if(armor, [&](const auto* item) { return (static_cast<std::uint32_t>(item->GetSlotMask()) & globalSlots) != 0; });
+        armor.insert(armor.end(), global->begin(), global->end());
+        return armor;
     }
 
     bool ShouldOverrideSkinning(RE::TESObjectREFR* reference)
@@ -129,18 +163,6 @@ namespace
         for (const auto* armor : ResolveVisualArmor(*actor)) {
             if (armor) ApplyArmorAddon(armor, base->race, model, base->IsFemale());
         }
-    }
-
-    std::vector<RE::TESObjectARMO*> WornArmor(RE::Actor& actor)
-    {
-        std::vector<RE::TESObjectARMO*> worn;
-        const auto* changes = actor.GetInventoryChanges();
-        if (!changes || !changes->entryList) return worn;
-        for (auto* entry : *changes->entryList) {
-            auto* armor = entry && entry->object ? entry->object->As<RE::TESObjectARMO>() : nullptr;
-            if (armor && entry->IsWorn()) worn.push_back(armor);
-        }
-        return worn;
     }
 
     // When an item is equipped the game looks for conflicts in the drawn armor, which is the outfit here. These two
@@ -423,7 +445,7 @@ void OutfitRuntime::Configure(const nlohmann::json& data)
         if (parsed.ec != std::errc{} || parsed.ptr != text.data() + text.size()) continue;
         ActorAssignment assignment;
         assignment.enabled = npc.value("enabled", true);
-        for (const auto context : { "world", "town", "cities", "dungeons", "combat" }) {
+        for (const auto context : OutfitRuntime::kAssignmentKeys) {
             const auto value = npc.value(context, nlohmann::json::object());
             if (!value.is_object()) continue;
             const auto match = outfits.find(value.value("outfit", "") + '\x1F' + value.value("variant", ""));

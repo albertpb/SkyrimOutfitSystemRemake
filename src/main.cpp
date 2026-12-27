@@ -30,6 +30,7 @@
 #include <functional>
 #include <iomanip>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -47,6 +48,9 @@ namespace
     PHANTASM_API::ClientId g_phantasmClient = 0;
     PHANTASM_API::ViewId g_previewView = 0;
     PHANTASM_API::ViewId g_npcPreviewView = 0;
+    RE::FormID g_npcPreviewActor = 0;
+    // The way the NPC faced, in radians, when the preview's camera was last pointed at their front.
+    std::optional<float> g_npcPreviewHeading;
     // One preview actor per sex, indexed by PreviewSex; g_previewSex is the one on show.
     enum PreviewSex : std::size_t { kPreviewFemale, kPreviewMale, kPreviewSexCount };
     std::array<RE::ActorHandle, kPreviewSexCount> g_previewActors;
@@ -362,12 +366,20 @@ namespace
         return items;
     }
 
+    std::optional<float> NpcPreviewHeading()
+    {
+        const auto* actor = RE::TESForm::LookupByID<RE::Actor>(g_npcPreviewActor);
+        return actor ? std::optional(actor->GetAngleZ()) : std::nullopt;
+    }
+
     void OnPhantasmEvent(const PHANTASM_API::Event* event, void*)
     {
         if (!event || event->size < offsetof(PHANTASM_API::Event, key)) return;
         const bool isWardrobePreview = event->view == g_previewView;
         const bool isNpcPreview = event->view == g_npcPreviewView;
         if (!isWardrobePreview && !isNpcPreview) return;
+        // Phantasm points the camera at the front each time a view starts to draw.
+        if (isNpcPreview) g_npcPreviewHeading = event->kind == PHANTASM_API::EventKind::Shown ? NpcPreviewHeading() : std::nullopt;
         switch (event->kind) {
         case PHANTASM_API::EventKind::Shown:
             if (isWardrobePreview) SendPreviewState("shown", event->imageUrl ? event->imageUrl : "");
@@ -880,7 +892,7 @@ namespace
     void ClearDanglingAssignments(nlohmann::json& data)
     {
         for (auto& npc : data["managedNpcs"]) {
-            for (const auto context : { "world", "town", "cities", "dungeons", "combat" }) {
+            for (const auto context : OutfitRuntime::kAssignmentKeys) {
                 auto& assignment = npc[context];
                 if (!HasOutfitVariant(data["outfits"], JsonString(assignment, "outfit"), JsonString(assignment, "variant"))) {
                     assignment = { { "outfit", "" }, { "variant", "" } };
@@ -912,7 +924,7 @@ namespace
             auto npc = std::move(*identity);
             npc["name"] = sourceNpc.value("name", "Unnamed NPC");
             npc["enabled"] = enabled;
-            for (const auto context : { "world", "town", "cities", "dungeons", "combat" }) {
+            for (const auto context : OutfitRuntime::kAssignmentKeys) {
                 nlohmann::json assignment = { { "outfit", "" }, { "variant", "" } };
                 if (sourceNpc.contains(context) && sourceNpc[context].is_object()) {
                     const auto& sourceAssignment = sourceNpc[context];
@@ -1048,7 +1060,14 @@ namespace
 
     void RefreshNpcPreview()
     {
-        if (g_phantasm && g_npcPreviewView) g_phantasm->Refresh(g_npcPreviewView);
+        if (!g_phantasm || !g_npcPreviewView) return;
+        g_phantasm->Refresh(g_npcPreviewView);
+        // A refresh draws the NPC the way they face now but leaves the camera where it was, so it is turned as much as
+        // they turned in the meantime.
+        const auto heading = NpcPreviewHeading();
+        if (!g_npcPreviewHeading || !heading) return;
+        const auto turn = std::remainder((*heading - *g_npcPreviewHeading) * 180.0F / std::numbers::pi_v<float>, 360.0F);
+        if (g_phantasm->Orbit(g_npcPreviewView, turn, 0.0F) == PHANTASM_API::Result::Ok) g_npcPreviewHeading = heading;
     }
 
     // Dresses the managed actors after a change made in the interface, and shows it in the open NPC preview.
@@ -1266,7 +1285,7 @@ namespace
             // The file is shared by every save, so the player's entry is not named after one character.
             (*npc)["name"] = actor->IsPlayerRef() ? "Player" : name.empty() ? "Unnamed NPC" : name;
             (*npc)["enabled"] = true;
-            for (const auto context : { "world", "town", "cities", "dungeons", "combat" }) {
+            for (const auto context : OutfitRuntime::kAssignmentKeys) {
                 (*npc)[context] = { { "outfit", "" }, { "variant", "" } };
             }
             managedNpcs.push_back(std::move(*npc));
@@ -1331,6 +1350,8 @@ namespace
             return;
         }
         g_npcPreviewView = view;
+        g_npcPreviewActor = actor->GetFormID();
+        g_npcPreviewHeading.reset();
         g_phantasm->SetHint(view, "pose", "classic");
         g_phantasm->SetHint(view, "lighting", "studio");
         g_phantasm->SetHint(view, "floor", "off");
@@ -1428,7 +1449,7 @@ namespace
             request->hasEnabled = true;
             request->enabled = parsed["enabled"].get<bool>();
         }
-        for (const auto context : { "world", "town", "cities", "dungeons", "combat" }) {
+        for (const auto context : OutfitRuntime::kAssignmentKeys) {
             if (!parsed.contains(context) || !parsed[context].is_object()) continue;
             const auto& assignment = parsed[context];
             if (assignment.contains("outfit") && assignment["outfit"].is_string() && assignment.contains("variant") && assignment["variant"].is_string()) {
