@@ -6,4 +6,4 @@
 	url = https://github.com/Severause/MagelightUI.git
 [submodule "external/Phantasm"]
 	path = external/Phantasm
-	url = https://github.com/albertpb/Phantasm.git
+	url = https://github.com/Severause/Phantasm.git

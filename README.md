@@ -35,3 +35,5 @@ The build joins all these texts into `dist/Data/SKSE/Plugins/SkyrimOutfitSystemR
 ## Interface
 
 The React, Tailwind and DaisyUI Magelight interface is packaged to `dist/Data/Magelight/SkyrimOutfitSystemRemake/` on every CMake build. Install Magelight UI 1.11.0 or later separately, then press `PageUp` in-game (the Magelight toggle key) and pick Skyrim Outfit System Remake in the mod list to open the Wardrobe prototype.
+
+The previews need Phantasm 1.4.0 or later, installed separately. Older versions draw them on an opaque background.
