@@ -3,6 +3,8 @@
   "version-string": "0.1.0",
   "builtin-baseline": "97c14fac6bd8e499252d344bb25ca4852b43b1b7",
   "dependencies": [
+    "directxtk",
+    "fmt",
     "nlohmann-json",
     "rapidcsv",
     "spdlog",

@@ -8,6 +8,8 @@ set(COMPONENTS
     "CommonLibSSE-NG|${ROOT}/external/CommonLibSSE-NG/LICENSE"
     "Magelight UI (API, SDK and React bindings)|${ROOT}/external/MagelightUI/LICENSE"
     "Phantasm (API)|${ROOT}/external/Phantasm/LICENSE"
+    "DirectX Tool Kit|${VCPKG_SHARE}/directxtk/copyright"
+    "DirectXMath|${VCPKG_SHARE}/directxmath/copyright"
     "fmt|${VCPKG_SHARE}/fmt/copyright"
     "JSON for Modern C++|${VCPKG_SHARE}/nlohmann-json/copyright"
     "rapidcsv|${VCPKG_SHARE}/rapidcsv/copyright"

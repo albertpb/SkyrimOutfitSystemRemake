@@ -684,7 +684,7 @@ namespace
 
     std::string GetPrimarySlot(const RE::TESObjectARMO& armor)
     {
-        const auto mask = std::to_underlying(armor.GetSlotMask());
+        const auto mask = armor.GetSlotMask().underlying();
         static constexpr std::array slotNames{
             "Head", "Hair", "Body", "Hands", "Forearms", "Amulet", "Ring", "Feet",
             "Calves", "Shield", "Tail", "Long Hair", "Circlet", "Ears", "Mouth", "Neck",
@@ -1664,7 +1664,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse)
 {
     InitializeLog();
     SKSE::Init(skse);
-    SKSE::log::info("SkyrimOutfitSystemRemake 0.1.0 loading");
+    SKSE::log::info("SkyrimOutfitSystemRemake 0.1.0 loading on Skyrim {}", REL::Module::get().version().string("."));
     OutfitRuntime::InstallHooks();
     SKSE::GetMessagingInterface()->RegisterListener(OnSKSEMessage);
     return true;

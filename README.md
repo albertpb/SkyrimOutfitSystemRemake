@@ -2,6 +2,12 @@
 
 SKSE plugin for Skyrim SE and AE that changes how actors look without changing what they wear.
 
+## Compatibility
+
+One DLL covers Skyrim 1.5.97, 1.6.x and 1.7.x (1.7.99 and 1.7.104), through Address Library. VR is not supported. At startup the plugin checks the game code it is about to change, and changes nothing if it is not what it expects.
+
+CommonLibSSE-NG comes from [MinLL/CommonLibVR](https://github.com/MinLL/CommonLibVR), which reads the Address Library format of Skyrim 1.7.
+
 ## Build
 
 Install Visual Studio 2022 with Desktop development with C++ (it includes CMake and Ninja), Node.js 20.19 or later, and [vcpkg](https://github.com/microsoft/vcpkg). The C++ and interface packages are installed by the build, in fixed versions.
@@ -18,7 +24,7 @@ cmake --build --preset release
 
 The DLL is written to `dist/Data/SKSE/Plugins/`.
 
-The preview actors' plugin and FaceGen files are kept in `assets/Data`. The build does not deploy them: copy that folder over `dist/Data` for a clean `dist`, and copy the files back after editing them in the Creation Kit.
+The preview actors' plugin and FaceGen files are kept in `assets/Data`. The build does not deploy them: copy that folder over `dist/Data` for a clean `dist`, and copy the files back after editing them in the Creation Kit. The plugin header is kept at version 1.70, because game versions before 1.6.1130 do not load 1.71 without another mod. The Creation Kit writes 1.71, so set it back after saving, and keep every FormID at 0x800 or above.
 
 ## Credits
 

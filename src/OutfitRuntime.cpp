@@ -120,8 +120,8 @@ namespace
         // piece that shares a slot with it.
         auto armor = active ? *active : WornArmor(actor);
         std::uint32_t globalSlots = 0;
-        for (const auto* item : *global) globalSlots |= static_cast<std::uint32_t>(item->GetSlotMask());
-        std::erase_if(armor, [&](const auto* item) { return (static_cast<std::uint32_t>(item->GetSlotMask()) & globalSlots) != 0; });
+        for (const auto* item : *global) globalSlots |= item->GetSlotMask().underlying();
+        std::erase_if(armor, [&](const auto* item) { return (item->GetSlotMask().underlying() & globalSlots) != 0; });
         armor.insert(armor.end(), global->begin(), global->end());
         return armor;
     }
@@ -150,7 +150,7 @@ namespace
         std::uint32_t mask = 0;
         if (!actor) return mask;
         for (const auto* armor : ResolveVisualArmor(*actor)) {
-            if (armor) mask |= static_cast<std::uint32_t>(armor->GetSlotMask());
+            if (armor) mask |= armor->GetSlotMask().underlying();
         }
         return mask;
     }
@@ -199,7 +199,7 @@ namespace
         if (!actor || !visitor || !ShouldOverrideSkinning(actor)) return false;
         for (const auto* armor : WornArmor(*actor)) {
             if (armor->IsShield()) continue;
-            const auto mask = static_cast<std::uint32_t>(armor->GetSlotMask());
+            const auto mask = armor->GetSlotMask().underlying();
             const bool coversBody = (mask & static_cast<std::uint32_t>(RE::BGSBipedObjectForm::BipedObjectSlot::kBody)) != 0;
             const auto weight = static_cast<std::uint32_t>(std::popcount(mask)) + (coversBody ? 1u : 0u);
             if (armor->IsLightArmor()) visitor->light += weight;
@@ -360,11 +360,19 @@ namespace
     };
 
     template <bool AE>
-    void ApplyEssentialHooks()
+    bool ApplyEssentialHooks()
     {
+        const auto armorHook = REL::ID(AE ? 24736 : 24232).address() + 0x302;
+        const auto armorTarget = REL::ID(AE ? 17792 : 17392).address();
+        const auto maskHook = REL::ID(AE ? 24724 : 24220).address() + (AE ? 0x80 : 0x7C);
+        const auto maskTarget = REL::ID(AE ? 16044 : 15806).address();
+        const auto visitHook = REL::ID(AE ? 24725 : 24231).address() + (AE ? 0x1EF : 0x81);
+        const auto visitTarget = REL::ID(AE ? 16096 : 15856).address();
+        // They only work together, so none is installed unless all three calls are where they are expected.
+        const bool found = IsCallSite(armorHook, armorTarget, "Armor hook") & IsCallSite(maskHook, maskTarget, "Worn mask hook") &
+            IsCallSite(visitHook, visitTarget, "Worn armor hook");
+        if (!found) return false;
         {
-            const auto hook = REL::ID(AE ? 24736 : 24232).address() + 0x302;
-            const auto applyArmor = REL::ID(AE ? 17792 : 17392).address();
             struct Code : Xbyak::CodeGenerator {
                 Code(std::uintptr_t hookAddress, std::uintptr_t applyAddress) {
                     Xbyak::Label out, apply, suppress;
@@ -373,12 +381,10 @@ namespace
                     test(al, al); jnz(out); call(ptr[rip + apply]); L(out); jmp(ptr[rip]); dq(hookAddress + 5);
                     L(apply); dq(applyAddress); L(suppress); dq(reinterpret_cast<std::uintptr_t>(&ShouldSuppressVanillaArmor));
                 }
-            } code(hook, applyArmor);
-            g_branchTrampoline->write_branch<5>(hook, g_localTrampoline->allocate(code));
+            } code(armorHook, armorTarget);
+            g_branchTrampoline->write_branch<5>(armorHook, g_localTrampoline->allocate(code));
         }
         {
-            const auto hook = REL::ID(AE ? 24724 : 24220).address() + (AE ? 0x80 : 0x7C);
-            const auto vanillaMask = REL::ID(AE ? 16044 : 15806).address();
             struct Code : Xbyak::CodeGenerator {
                 Code(std::uintptr_t hookAddress, std::uintptr_t vanillaAddress, bool ae) {
                     Xbyak::Label customPath, out, shouldOverride, vanilla, custom;
@@ -389,12 +395,10 @@ namespace
                     L(shouldOverride); dq(reinterpret_cast<std::uintptr_t>(&ShouldOverrideSkinning));
                     L(vanilla); dq(vanillaAddress); L(custom); dq(reinterpret_cast<std::uintptr_t>(&OverrideWornMask));
                 }
-            } code(hook, vanillaMask, AE);
-            g_branchTrampoline->write_branch<5>(hook, g_localTrampoline->allocate(code));
+            } code(maskHook, maskTarget, AE);
+            g_branchTrampoline->write_branch<5>(maskHook, g_localTrampoline->allocate(code));
         }
         {
-            const auto hook = REL::ID(AE ? 24725 : 24231).address() + (AE ? 0x1EF : 0x81);
-            const auto visitWorn = REL::ID(AE ? 16096 : 15856).address();
             struct Code : Xbyak::CodeGenerator {
                 Code(std::uintptr_t hookAddress, std::uintptr_t visitAddress, bool ae) {
                     Xbyak::Label out, custom, visit, shouldOverride;
@@ -404,9 +408,10 @@ namespace
                     L(custom); dq(reinterpret_cast<std::uintptr_t>(&ApplyVisualArmor)); L(visit); dq(visitAddress);
                     L(shouldOverride); dq(reinterpret_cast<std::uintptr_t>(&ShouldOverrideSkinning));
                 }
-            } code(hook, visitWorn, AE);
-            g_branchTrampoline->write_branch<5>(hook, g_localTrampoline->allocate(code));
+            } code(visitHook, visitTarget, AE);
+            g_branchTrampoline->write_branch<5>(visitHook, g_localTrampoline->allocate(code));
         }
+        return true;
     }
 
     class EventSink final :
@@ -429,7 +434,10 @@ void OutfitRuntime::InstallHooks()
     g_branchTrampoline = &SKSE::GetTrampoline();
     g_localTrampoline = std::make_unique<SKSE::Trampoline>("SkyrimOutfitSystemRemake.local");
     g_localTrampoline->create(64 * 1024);
-    if (REL::Module::IsAE()) ApplyEssentialHooks<true>(); else ApplyEssentialHooks<false>();
+    if (!(REL::Module::IsAE() ? ApplyEssentialHooks<true>() : ApplyEssentialHooks<false>())) {
+        SKSE::log::critical("This version of the game is not supported; outfits will not be shown");
+        return;
+    }
     SKSE::log::info("Installed visual outfit ArmorAddon hooks");
     if (REL::Module::IsAE()) ApplyWornArmorHooks<true>(); else ApplyWornArmorHooks<false>();
     PlayerUpdateHook::Install();

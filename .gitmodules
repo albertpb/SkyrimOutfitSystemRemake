@@ -1,6 +1,6 @@
 [submodule "external/CommonLibSSE-NG"]
 	path = external/CommonLibSSE-NG
-	url = https://github.com/CharmedBaryon/CommonLibSSE-NG.git
+	url = https://github.com/MinLL/CommonLibVR.git
 [submodule "external/MagelightUI"]
 	path = external/MagelightUI
 	url = https://github.com/Severause/MagelightUI.git
