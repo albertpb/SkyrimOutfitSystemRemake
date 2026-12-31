@@ -92,15 +92,15 @@ namespace
         return match != contexts.end() && !match->second.empty() ? &match->second : nullptr;
     }
 
-    // The outfit for the actor's current situation.
-    const std::vector<RE::TESObjectARMO*>* FindActiveOutfit(RE::Actor& actor, const Contexts& contexts)
+    // The key of the outfit for the actor's current situation; empty when none is assigned for it.
+    std::string_view FindActiveContext(RE::Actor& actor, const Contexts& contexts)
     {
-        if (actor.IsInCombat()) if (const auto* result = FindOutfit(contexts, "combat")) return result;
+        if (actor.IsInCombat() && FindOutfit(contexts, "combat")) return "combat";
         auto* location = actor.GetCurrentLocation();
-        if (LocationHasKeyword(location, "LocTypeCity")) if (const auto* result = FindOutfit(contexts, "cities")) return result;
-        if (LocationHasKeyword(location, "LocTypeTown")) if (const auto* result = FindOutfit(contexts, "town")) return result;
-        if (LocationHasKeyword(location, "LocTypeDungeon")) if (const auto* result = FindOutfit(contexts, "dungeons")) return result;
-        return FindOutfit(contexts, "world");
+        if (LocationHasKeyword(location, "LocTypeCity") && FindOutfit(contexts, "cities")) return "cities";
+        if (LocationHasKeyword(location, "LocTypeTown") && FindOutfit(contexts, "town")) return "town";
+        if (LocationHasKeyword(location, "LocTypeDungeon") && FindOutfit(contexts, "dungeons")) return "dungeons";
+        return FindOutfit(contexts, "world") ? "world" : "";
     }
 
     // An empty result leaves the actor's own armor on show.
@@ -112,7 +112,7 @@ namespace
         const auto found = g_assignments.find(actor.GetFormID());
         if (found == g_assignments.end() || !found->second.enabled || !CanWearOutfit(actor)) return {};
         const auto& contexts = found->second.contexts;
-        const auto* active = FindActiveOutfit(actor, contexts);
+        const auto* active = FindOutfit(contexts, FindActiveContext(actor, contexts));
         const auto* global = FindOutfit(contexts, "global");
         if (!global) return active ? *active : std::vector<RE::TESObjectARMO*>{};
 
@@ -297,18 +297,67 @@ namespace
         }
     }
 
-    // The game sends no event when the player leaves combat, so this runs after every combat and death event. It is
-    // posted because the player's own state changes only after the event.
-    void QueuePlayerCombatCheck()
+    void LogPlayerLocation(RE::PlayerCharacter& player)
     {
-        SKSE::GetTaskInterface()->AddTask([] {
-            static bool wasInCombat = false;
-            auto* player = RE::PlayerCharacter::GetSingleton();
-            if (!player) return;
-            const bool inCombat = player->IsInCombat();
-            if (std::exchange(wasInCombat, inCombat) != inCombat && IsManaged(player)) RefreshActorInternal(player);
+        static const RE::BGSLocation* last = nullptr;
+        const auto* location = player.GetCurrentLocation();
+        if (std::exchange(last, location) == location) return;
+        SKSE::log::info("Player location: {} ({:08X})", location ? location->GetFullName() : "none", location ? location->GetFormID() : 0);
+    }
+
+    // Draws again the managed actors whose situation asks for another outfit. It is checked regularly instead of on the
+    // game's events: those can arrive before the actor's own state changes, and none is sent when the player leaves combat.
+    void RefreshChangedContexts()
+    {
+        // The context each actor was last drawn for. The values are the literals FindActiveContext returns.
+        static std::unordered_map<RE::FormID, std::string_view> drawn;
+        std::vector<RE::FormID> changed;
+        {
+            std::shared_lock lock(g_assignmentLock);
+            std::erase_if(drawn, [](const auto& entry) { return !g_assignments.contains(entry.first); });
+            for (const auto& [id, assignment] : g_assignments) {
+                auto* actor = RE::TESForm::LookupByID<RE::Actor>(id);
+                if (!g_enabled || !assignment.enabled || !actor || !actor->Is3DLoaded() || !CanWearOutfit(*actor)) {
+                    drawn.erase(id);
+                    continue;
+                }
+                const auto context = FindActiveContext(*actor, assignment.contexts);
+                const auto [entry, added] = drawn.try_emplace(id, context);
+                if (!added && std::exchange(entry->second, context) == context) continue;
+                SKSE::log::info("{} ({:08X}) wears the outfit for: {}", actor->GetName(), id, context.empty() ? "none" : context);
+                changed.push_back(id);
+            }
+        }
+        if (changed.empty()) return;
+        // Not from inside the player's update, where other actors may be updating too.
+        SKSE::GetTaskInterface()->AddTask([changed = std::move(changed)] {
+            for (const auto id : changed) OutfitRuntime::RefreshActor(id);
         });
     }
+
+    struct PlayerUpdateHook
+    {
+        static void Update(RE::PlayerCharacter* player, float delta)
+        {
+            original(player, delta);
+            constexpr float kInterval = 0.25F;
+            static float elapsed = 0.0F;
+            elapsed += delta;
+            if (elapsed < kInterval) return;
+            elapsed = 0.0F;
+            LogPlayerLocation(*player);
+            RefreshChangedContexts();
+        }
+
+        static void Install()
+        {
+            REL::Relocation<std::uintptr_t> vtable{ RE::VTABLE_PlayerCharacter[0] };
+            original = vtable.write_vfunc(0xAD, Update);
+            SKSE::log::info("Installed player update hook");
+        }
+
+        static inline REL::Relocation<decltype(Update)> original;
+    };
 
     template <bool AE>
     void ApplyEssentialHooks()
@@ -361,31 +410,9 @@ namespace
     }
 
     class EventSink final :
-        public RE::BSTEventSink<RE::TESCombatEvent>,
-        public RE::BSTEventSink<RE::TESDeathEvent>,
-        public RE::BSTEventSink<RE::TESActorLocationChangeEvent>,
         public RE::BSTEventSink<RE::TESCellAttachDetachEvent>
     {
     public:
-        RE::BSEventNotifyControl ProcessEvent(const RE::TESCombatEvent* event, RE::BSTEventSource<RE::TESCombatEvent>*) override {
-            QueuePlayerCombatCheck();
-            if (event) {
-                if (auto* actor = event->actor ? event->actor->As<RE::Actor>() : nullptr; IsManaged(actor)) RefreshActorInternal(actor);
-                if (auto* actor = event->targetActor ? event->targetActor->As<RE::Actor>() : nullptr; IsManaged(actor)) RefreshActorInternal(actor);
-            }
-            return RE::BSEventNotifyControl::kContinue;
-        }
-        RE::BSEventNotifyControl ProcessEvent(const RE::TESDeathEvent*, RE::BSTEventSource<RE::TESDeathEvent>*) override {
-            QueuePlayerCombatCheck();
-            return RE::BSEventNotifyControl::kContinue;
-        }
-        RE::BSEventNotifyControl ProcessEvent(const RE::TESActorLocationChangeEvent* event, RE::BSTEventSource<RE::TESActorLocationChangeEvent>*) override {
-            if (event && event->actor) {
-                auto* actor = event->actor->As<RE::Actor>();
-                if (actor == RE::PlayerCharacter::GetSingleton()) OutfitRuntime::RefreshAll(); else if (IsManaged(actor)) RefreshActorInternal(actor);
-            }
-            return RE::BSEventNotifyControl::kContinue;
-        }
         RE::BSEventNotifyControl ProcessEvent(const RE::TESCellAttachDetachEvent* event, RE::BSTEventSource<RE::TESCellAttachDetachEvent>*) override {
             if (event && event->attached && event->reference) {
                 auto* actor = event->reference->As<RE::Actor>();
@@ -405,15 +432,13 @@ void OutfitRuntime::InstallHooks()
     if (REL::Module::IsAE()) ApplyEssentialHooks<true>(); else ApplyEssentialHooks<false>();
     SKSE::log::info("Installed visual outfit ArmorAddon hooks");
     if (REL::Module::IsAE()) ApplyWornArmorHooks<true>(); else ApplyWornArmorHooks<false>();
+    PlayerUpdateHook::Install();
 }
 
 void OutfitRuntime::InitializeEvents()
 {
     auto* source = RE::ScriptEventSourceHolder::GetSingleton();
     if (!source) return;
-    source->AddEventSink<RE::TESCombatEvent>(&g_eventSink);
-    source->AddEventSink<RE::TESDeathEvent>(&g_eventSink);
-    source->AddEventSink<RE::TESActorLocationChangeEvent>(&g_eventSink);
     source->AddEventSink<RE::TESCellAttachDetachEvent>(&g_eventSink);
 }
 
