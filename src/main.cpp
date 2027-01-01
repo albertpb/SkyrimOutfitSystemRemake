@@ -12,6 +12,7 @@
 #include <MagelightUI_Mod.h>
 #include <Phantasm_API.h>
 #include <nlohmann/json.hpp>
+#include "ActorVirtuals.h"
 #include "OutfitRuntime.h"
 
 #include <spdlog/sinks/basic_file_sink.h>
@@ -473,7 +474,7 @@ namespace
             if (existing->IsDisabled()) {
                 // Moved while it has no 3D, so it is never seen beside the player.
                 existing->MoveTo(player);
-                existing->SetPosition(location, false);
+                ActorVirtuals::SetPosition(*existing, location, false);
                 existing->Enable(false);
                 existing->EnableAI(false);
                 existing->SetCollision(false);
@@ -495,7 +496,7 @@ namespace
         }
         g_previewActors[g_previewSex] = actor->CreateRefHandle();
         // Reapply the off-scene transform without attaching a controller that can move it back into view.
-        actor->SetPosition(location, false);
+        ActorVirtuals::SetPosition(*actor, location, false);
         actor->EnableAI(false);
         actor->SetCollision(false);
         actor->SetActivationBlocked(true);
@@ -1242,7 +1243,7 @@ namespace
             const auto playerPosition = player->GetPosition();
             constexpr float kGameUnitsPerMeter = 70.0F;
             processLists->ForAllActors([&](RE::Actor* actor) {
-                if (!actor || actor == player || actor->IsDead() || !IsHumanoidRace(actor->GetRace()) || !actor->GetActorBase() || IsPreviewDummy(*actor)) return RE::BSContainer::ForEachResult::kContinue;
+                if (!actor || actor == player || ActorVirtuals::IsDead(*actor) || !IsHumanoidRace(actor->GetRace()) || !actor->GetActorBase() || IsPreviewDummy(*actor)) return RE::BSContainer::ForEachResult::kContinue;
                 // The process lists keep actors that went indoors or were unloaded; those cannot be drawn.
                 if (!actor->Is3DLoaded() || actor->IsDisabled()) return RE::BSContainer::ForEachResult::kContinue;
                 const auto distanceMeters = actor->GetPosition().GetDistance(playerPosition) / kGameUnitsPerMeter;

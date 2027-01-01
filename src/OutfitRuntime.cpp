@@ -5,6 +5,8 @@
 #include <nlohmann/json.hpp>
 #include <xbyak/xbyak.h>
 
+#include "ActorVirtuals.h"
+
 #include <bit>
 #include <charconv>
 #include <cstring>
@@ -95,7 +97,7 @@ namespace
     // The key of the outfit for the actor's current situation; empty when none is assigned for it.
     std::string_view FindActiveContext(RE::Actor& actor, const Contexts& contexts)
     {
-        if (actor.IsInCombat() && FindOutfit(contexts, "combat")) return "combat";
+        if (ActorVirtuals::IsInCombat(actor) && FindOutfit(contexts, "combat")) return "combat";
         auto* location = actor.GetCurrentLocation();
         if (LocationHasKeyword(location, "LocTypeCity") && FindOutfit(contexts, "cities")) return "cities";
         if (LocationHasKeyword(location, "LocTypeTown") && FindOutfit(contexts, "town")) return "town";
