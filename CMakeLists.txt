@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.19)
 
-project(SkyrimOutfitSystemRemake VERSION 0.2.0 LANGUAGES CXX)
+project(SkyrimOutfitSystemRemake VERSION 0.2.1 LANGUAGES CXX)
 
 # Match the static vcpkg triplet so the plugin remains a single DLL.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")

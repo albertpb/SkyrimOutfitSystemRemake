@@ -1798,7 +1798,7 @@ namespace
 }
 
 SKSEPluginInfo(
-    .Version = REL::Version{ 0, 2, 0, 0 },
+    .Version = REL::Version{ 0, 2, 1, 0 },
     .Name = "SkyrimOutfitSystemRemake",
     .Author = "Albert",
     .SupportEmail = ""
@@ -1808,7 +1808,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse)
 {
     InitializeLog();
     SKSE::Init(skse);
-    SKSE::log::info("SkyrimOutfitSystemRemake 0.2.0 loading on Skyrim {}", REL::Module::get().version().string("."));
+    SKSE::log::info("SkyrimOutfitSystemRemake 0.2.1 loading on Skyrim {}", REL::Module::get().version().string("."));
     OutfitRuntime::InstallHooks();
     SKSE::GetMessagingInterface()->RegisterListener(OnSKSEMessage);
     return true;
