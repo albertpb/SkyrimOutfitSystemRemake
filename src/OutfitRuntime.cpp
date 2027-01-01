@@ -94,15 +94,62 @@ namespace
         return match != contexts.end() && !match->second.empty() ? &match->second : nullptr;
     }
 
+    enum class Weather { kOther, kSnow, kRain };
+
+    // Indoors there is no weather, whatever the sky outside is doing.
+    Weather CurrentWeather(const RE::Actor& actor)
+    {
+        const auto* cell = actor.GetParentCell();
+        const auto* sky = RE::Sky::GetSingleton();
+        if (!sky || !cell || cell->IsInteriorCell()) return Weather::kOther;
+        // Between two weathers of the same kind the precipitation can stop for a moment; that is not a change.
+        const auto both = [sky](RE::TESWeather::WeatherDataFlag flag) {
+            return sky->currentWeather && sky->lastWeather && sky->currentWeather->data.flags.any(flag) && sky->lastWeather->data.flags.any(flag);
+        };
+        if (sky->IsSnowing() || both(RE::TESWeather::WeatherDataFlag::kSnow)) return Weather::kSnow;
+        if (sky->IsRaining() || both(RE::TESWeather::WeatherDataFlag::kRainy)) return Weather::kRain;
+        return Weather::kOther;
+    }
+
+    // The keys of one place's outfits. Without one for the current weather, the place's usual outfit is worn.
+    struct PlaceContexts
+    {
+        std::string_view usual;
+        std::string_view snow;
+        std::string_view rain;
+
+        std::string_view Find(const Contexts& contexts, Weather weather) const
+        {
+            if (weather == Weather::kSnow && FindOutfit(contexts, snow)) return snow;
+            if (weather == Weather::kRain && FindOutfit(contexts, rain)) return rain;
+            return FindOutfit(contexts, usual) ? usual : std::string_view{};
+        }
+    };
+
+    struct KeywordPlace
+    {
+        const char* keyword;
+        PlaceContexts contexts;
+    };
+
+    constexpr std::array kKeywordPlaces{
+        KeywordPlace{ "LocTypeCity", { "cities", "citiesSnow", "citiesRain" } },
+        KeywordPlace{ "LocTypeTown", { "town", "townSnow", "townRain" } },
+        KeywordPlace{ "LocTypeDungeon", { "dungeons", "dungeonsSnow", "dungeonsRain" } }
+    };
+    constexpr PlaceContexts kWorld{ "world", "worldSnow", "worldRain" };
+
     // The key of the outfit for the actor's current situation; empty when none is assigned for it.
     std::string_view FindActiveContext(RE::Actor& actor, const Contexts& contexts)
     {
         if (ActorVirtuals::IsInCombat(actor) && FindOutfit(contexts, "combat")) return "combat";
         auto* location = actor.GetCurrentLocation();
-        if (LocationHasKeyword(location, "LocTypeCity") && FindOutfit(contexts, "cities")) return "cities";
-        if (LocationHasKeyword(location, "LocTypeTown") && FindOutfit(contexts, "town")) return "town";
-        if (LocationHasKeyword(location, "LocTypeDungeon") && FindOutfit(contexts, "dungeons")) return "dungeons";
-        return FindOutfit(contexts, "world") ? "world" : "";
+        const auto weather = CurrentWeather(actor);
+        for (const auto& place : kKeywordPlaces) {
+            if (!LocationHasKeyword(location, place.keyword)) continue;
+            if (const auto context = place.contexts.Find(contexts, weather); !context.empty()) return context;
+        }
+        return kWorld.Find(contexts, weather);
     }
 
     // An empty result leaves the actor's own armor on show.

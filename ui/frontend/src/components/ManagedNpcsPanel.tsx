@@ -9,7 +9,13 @@ import { SkyrimSelect, type SkyrimSelectOption } from "./SkyrimSelect";
 
 export interface OutfitAssignment { outfit: string; variant: string; }
 
-export const assignmentKeys = ["global", "world", "town", "cities", "dungeons", "combat"] as const;
+export const assignmentKeys = [
+  "global", "combat",
+  "world", "worldSnow", "worldRain",
+  "town", "townSnow", "townRain",
+  "cities", "citiesSnow", "citiesRain",
+  "dungeons", "dungeonsSnow", "dungeonsRain"
+] as const;
 type AssignmentKey = typeof assignmentKeys[number];
 
 export interface ManagedNpc extends Record<AssignmentKey, OutfitAssignment> {
@@ -22,7 +28,16 @@ export interface ManagedNpc extends Record<AssignmentKey, OutfitAssignment> {
   enabled: boolean;
 }
 
-const locationFields: Array<{ key: AssignmentKey; label: string }> = [
+type LocationKey = "world" | "town" | "cities" | "dungeons";
+type WeatherSuffix = "" | "Snow" | "Rain";
+
+const weatherTabs: Array<{ suffix: WeatherSuffix; label: string; hint?: string }> = [
+  { suffix: "", label: "Any weather" },
+  { suffix: "Snow", label: "Snow", hint: "Worn outdoors while it snows. None keeps the outfit from Any weather." },
+  { suffix: "Rain", label: "Rain", hint: "Worn outdoors while it rains. None keeps the outfit from Any weather." }
+];
+
+const locationFields: Array<{ key: LocationKey; label: string }> = [
   { key: "world", label: "World" },
   { key: "town", label: "Town" },
   { key: "cities", label: "Cities" },
@@ -43,6 +58,7 @@ export function ManagedNpcsPanel({ npcs, nearbyNpcs, outfits }: { npcs: ManagedN
   const preview = useChannel<{ state: string; imageUrl?: string }>("npcs:preview-state", { state: "idle" });
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState("");
+  const [weather, setWeather] = useState<WeatherSuffix>("");
   const [pendingRemoval, setPendingRemoval] = useState<ManagedNpc | null>(null);
   const visibleNpcs = useMemo(() => npcs.filter((npc) => npc.name.toLocaleLowerCase().includes(query.toLocaleLowerCase())), [npcs, query]);
   const selectedNpc = npcs.find((npc) => npc.formId === selectedId) ?? npcs[0];
@@ -92,6 +108,8 @@ export function ManagedNpcsPanel({ npcs, nearbyNpcs, outfits }: { npcs: ManagedN
     return <div className="managed-world-field" key={key}><span>{label}</span><SkyrimSelect options={outfitOptions} value={validValue} placeholder="Select an outfit" searchable searchPlaceholder="Search outfits..." onChange={(value) => updateNpc({ [key]: parseAssignment(value) })} /></div>;
   };
 
+  const weatherHint = weatherTabs.find(({ suffix }) => suffix === weather)?.hint;
+
   return <>
     <div className="npc-panel-grid h-full min-h-0 gap-3 p-3">
       <section className="ornamental-panel npc-list-panel flex min-h-0 flex-col p-4">
@@ -125,7 +143,14 @@ export function ManagedNpcsPanel({ npcs, nearbyNpcs, outfits }: { npcs: ManagedN
           {assignmentField("global", "Global")}
           <p className="managed-field-hint">Worn over every other outfit. Its items replace those in the same slots.</p>
           <h2 className="managed-location-heading">By Locations</h2>
-          {locationFields.map(({ key, label }) => assignmentField(key, label))}
+          <div className="managed-weather-tabs" role="tablist" aria-label="Weather">
+            {weatherTabs.map(({ suffix, label }) => {
+              const assigned = suffix !== "" && locationFields.some(({ key }) => selectedNpc[`${key}${suffix}`]?.outfit);
+              return <button key={label} type="button" role="tab" aria-selected={weather === suffix} className={weather === suffix ? "selected" : ""} onClick={() => setWeather(suffix)}>{label}{assigned && <i title="Has outfits assigned" />}</button>;
+            })}
+          </div>
+          {locationFields.map(({ key, label }) => assignmentField(`${key}${weather}`, label))}
+          {weatherHint && <p className="managed-field-hint">{weatherHint}</p>}
           <h2 className="managed-location-heading">By Behaviour</h2>
           {assignmentField("combat", "Combat")}
         </div>}

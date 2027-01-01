@@ -8,7 +8,14 @@
 namespace OutfitRuntime
 {
     // The outfits a managed actor can be given, by their key in outfits.json. "global" goes over any of the others.
-    inline constexpr std::array kAssignmentKeys{ "global", "world", "town", "cities", "dungeons", "combat" };
+    // The Snow and Rain ones replace the one of the same place in that weather.
+    inline constexpr std::array kAssignmentKeys{
+        "global", "combat",
+        "world", "worldSnow", "worldRain",
+        "town", "townSnow", "townRain",
+        "cities", "citiesSnow", "citiesRain",
+        "dungeons", "dungeonsSnow", "dungeonsRain"
+    };
 
     void InstallHooks();
     void InitializeEvents();
