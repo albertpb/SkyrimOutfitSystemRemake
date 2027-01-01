@@ -152,8 +152,66 @@ namespace
         return kWorld.Find(contexts, weather);
     }
 
+    // The New Gentleman adds the genitals to the skin, in slot 52. It hides them by equipping an invisible item there
+    // while the armor really worn covers them, and it marks every body armor with one of these keywords. All of these
+    // stay null without that mod.
+    struct GentlemanForms
+    {
+        RE::TESObjectARMO* cover{ nullptr };
+        RE::BGSKeyword* covering{ nullptr };
+        RE::BGSKeyword* revealingOnWomen{ nullptr };
+        RE::BGSKeyword* revealingOnMen{ nullptr };
+        RE::BGSKeyword* gentlewoman{ nullptr };
+    } g_gentleman;
+
+    void FindGentlemanForms()
+    {
+        constexpr std::string_view kFile = "TheNewGentleman.esp";
+        auto* data = RE::TESDataHandler::GetSingleton();
+        if (!data || !data->LookupModByName(kFile)) return;
+        GentlemanForms forms;
+        forms.cover = data->LookupForm<RE::TESObjectARMO>(0xAFF, kFile);
+        forms.covering = data->LookupForm<RE::BGSKeyword>(0xFFD, kFile);
+        forms.revealingOnWomen = data->LookupForm<RE::BGSKeyword>(0xFFB, kFile);
+        forms.revealingOnMen = data->LookupForm<RE::BGSKeyword>(0xFFC, kFile);
+        forms.gentlewoman = data->LookupForm<RE::BGSKeyword>(0xFF8, kFile);
+        if (!forms.cover || !forms.covering || !forms.revealingOnWomen || !forms.revealingOnMen || !forms.gentlewoman) {
+            SKSE::log::warn("The New Gentleman is there, but not as expected; it may show through outfits");
+            return;
+        }
+        g_gentleman = forms;
+        SKSE::log::info("The New Gentleman found; its cover is shown with the outfits that need it");
+    }
+
+    // Shows the invisible item with the outfits whose armor covers, by the same rules as The New Gentleman.
+    void AddGentlemanCover(RE::Actor& actor, std::vector<RE::TESObjectARMO*>& outfit)
+    {
+        if (!g_gentleman.cover || outfit.empty()) return;
+        // Under a global outfit the real armor can bring the item along, but the outfit may have replaced what covered.
+        std::erase(outfit, g_gentleman.cover);
+
+        constexpr auto kSlot = RE::BGSBipedObjectForm::BipedObjectSlot::kModPelvisSecondary;
+        const auto* base = actor.GetActorBase();
+        const auto* skin = actor.GetSkin();
+        if (!base || !skin || !skin->HasPartOf(kSlot)) return;
+        const bool female = base->IsFemale();
+        if (female && !base->HasKeyword(g_gentleman.gentlewoman)) return;
+
+        bool covered = false;
+        for (const auto* armor : outfit) {
+            if (!armor) continue;
+            if (armor->HasPartOf(kSlot)) return;
+            for (const auto* addon : armor->armorAddons) {
+                if (addon && addon->HasPartOf(kSlot)) return;
+            }
+            covered = covered || armor->HasKeyword(g_gentleman.covering) ||
+                armor->HasKeyword(female ? g_gentleman.revealingOnMen : g_gentleman.revealingOnWomen);
+        }
+        if (covered) outfit.push_back(g_gentleman.cover);
+    }
+
     // An empty result leaves the actor's own armor on show.
-    std::vector<RE::TESObjectARMO*> ResolveVisualArmor(RE::Actor& actor)
+    std::vector<RE::TESObjectARMO*> ResolveOutfit(RE::Actor& actor)
     {
         std::shared_lock lock(g_assignmentLock);
         if (const auto preview = g_previewOutfits.find(actor.GetFormID()); preview != g_previewOutfits.end()) return preview->second;
@@ -175,10 +233,18 @@ namespace
         return armor;
     }
 
+    // The outfit as it is drawn.
+    std::vector<RE::TESObjectARMO*> ResolveVisualArmor(RE::Actor& actor)
+    {
+        auto armor = ResolveOutfit(actor);
+        AddGentlemanCover(actor, armor);
+        return armor;
+    }
+
     bool ShouldOverrideSkinning(RE::TESObjectREFR* reference)
     {
         auto* actor = reference ? reference->As<RE::Actor>() : nullptr;
-        return actor && !ResolveVisualArmor(*actor).empty();
+        return actor && !ResolveOutfit(*actor).empty();
     }
 
     bool IsManaged(RE::Actor* actor)
@@ -494,6 +560,7 @@ void OutfitRuntime::InstallHooks()
 
 void OutfitRuntime::InitializeEvents()
 {
+    FindGentlemanForms();
     auto* source = RE::ScriptEventSourceHolder::GetSingleton();
     if (!source) return;
     source->AddEventSink<RE::TESCellAttachDetachEvent>(&g_eventSink);
