@@ -1,6 +1,6 @@
 {
   "name": "skyrim-outfit-system-remake",
-  "version-string": "0.2.1",
+  "version-string": "0.3.0",
   "builtin-baseline": "97c14fac6bd8e499252d344bb25ca4852b43b1b7",
   "dependencies": [
     "directxtk",
