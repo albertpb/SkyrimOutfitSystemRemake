@@ -13,6 +13,7 @@
 #include <Phantasm_API.h>
 #include <nlohmann/json.hpp>
 #include "ActorVirtuals.h"
+#include "LegacyImport.h"
 #include "OutfitRuntime.h"
 
 #include <spdlog/sinks/basic_file_sink.h>
@@ -69,6 +70,8 @@ namespace
     std::uint32_t g_npcPortraitGeneration = 0;
     // Set when the existing file could not be backed up, so that it is never overwritten.
     bool g_outfitSavingDisabled = false;
+    // Goes up when the outfits change other than by the UI's own saves. A save made from older data is ignored.
+    int g_outfitsRevision = 0;
 
     // Version 1 stored runtime form IDs, which change with the load order. Version 2 stores plugin + local ID.
     constexpr int kOutfitFormatVersion = 2;
@@ -920,7 +923,7 @@ namespace
         if (managedNpcs.is_array()) for (const auto& sourceNpc : managedNpcs) {
             if (!sourceNpc.is_object()) continue;
             auto identity = NormalizeNpcIdentity(sourceNpc);
-            if (!identity || !npcIds.insert(JsonString(*identity, "formId")).second || output["managedNpcs"].size() >= 500) continue;
+            if (!identity || !npcIds.insert(JsonString(*identity, "formId")).second || output["managedNpcs"].size() >= OutfitRuntime::kMaxManagedNpcs) continue;
             const bool enabled = !sourceNpc.contains("enabled") || !sourceNpc["enabled"].is_boolean() || sourceNpc["enabled"].get<bool>();
             auto npc = std::move(*identity);
             npc["name"] = sourceNpc.value("name", "Unnamed NPC");
@@ -941,7 +944,7 @@ namespace
         for (const auto& sourceOutfit : input["outfits"]) {
             if (!sourceOutfit.is_object() || !sourceOutfit.value("name", nlohmann::json{}).is_string()) continue;
             const auto name = sourceOutfit["name"].get<std::string>();
-            if (!IsWardrobeName(name) || !outfitNames.insert(name).second || output["outfits"].size() >= 100) continue;
+            if (!IsWardrobeName(name) || !outfitNames.insert(name).second || output["outfits"].size() >= OutfitRuntime::kMaxOutfits) continue;
             nlohmann::json outfit = { { "name", name }, { "variants", nlohmann::json::array() } };
             const auto variants = sourceOutfit.value("variants", nlohmann::json::array());
             std::unordered_set<std::string> variantNames;
@@ -1051,7 +1054,10 @@ namespace
 
     void SendOutfits(MAGELIGHT_API::ViewId view)
     {
-        if (view && g_magelight.v4()) g_magelight.v4()->InteropCall(view, "outfits:state", g_outfits.dump().c_str());
+        if (!view || !g_magelight.v4()) return;
+        auto state = g_outfits;
+        state["revision"] = g_outfitsRevision;
+        g_magelight.v4()->InteropCall(view, "outfits:state", state.dump().c_str());
     }
 
     void OnOutfitsRequested(MAGELIGHT_API::ViewId view, const char*, void*)
@@ -1084,6 +1090,7 @@ namespace
         try {
             const auto parsed = nlohmann::json::parse(argument, nullptr, false);
             if (parsed.is_discarded()) return;
+            if (parsed.is_object() && parsed.value("revision", 0) != g_outfitsRevision) return;
             g_outfits = ValidateOutfits(parsed);
             SaveOutfits();
             SendOutfits(view);
@@ -1224,6 +1231,140 @@ namespace
             RE::RACE_DATA::Flag::kCanDualWield);
         if (hasFace && (UsesCharacterSkeleton(*race) || hasNpcCapabilities)) return true;
         return IsHumanoidRace(race->armorParentRace, depth + 1) || IsHumanoidRace(race->morphRace, depth + 1);
+    }
+
+    // Written by the Export button in the menu of Skyrim Outfit System SE.
+    std::filesystem::path LegacyExportFile()
+    {
+        return OutfitFile().parent_path().parent_path() / "OutfitSystemData.json";
+    }
+
+    // The original stores characters by their ID in the load order of the time of the export.
+    std::optional<nlohmann::json> FindLegacyCharacter(std::uint32_t exportedId)
+    {
+        constexpr std::uint32_t kOfficialPlugins = 5;  // Skyrim.esm, Update.esm and the three DLCs, always in this order
+        auto* data = RE::TESDataHandler::GetSingleton();
+        auto formId = exportedId;
+        if (data && !IsGeneratedId(exportedId) && (exportedId >> 24) >= kOfficialPlugins) {
+            const bool light = (exportedId >> 24) == 0xFE;
+            std::vector<RE::FormID> candidates;
+            const auto consider = [&](RE::FormID id) {
+                const auto* form = RE::TESForm::LookupByID(id);
+                const auto* candidate = form ? form->As<RE::Actor>() : nullptr;
+                if (candidate && IsHumanoidRace(candidate->GetRace()) && !IsPreviewDummy(*candidate)) candidates.push_back(id);
+            };
+            if (light) {
+                for (RE::FormID index = 0; index <= 0xFFF; ++index) consider(0xFE000000 | (index << 12) | (exportedId & 0xFFF));
+            } else {
+                for (RE::FormID index = kOfficialPlugins; index < 0xFE; ++index) consider((index << 24) | (exportedId & 0xFFFFFF));
+            }
+            const auto closest = LegacyImport::ClosestCharacter(exportedId, candidates);
+            if (!closest) return std::nullopt;
+            formId = *closest;
+        }
+        const auto* form = RE::TESForm::LookupByID(formId);
+        const auto* actor = form ? form->As<RE::Actor>() : nullptr;
+        // Only an official character may be missing here: it has no form while it is not loaded.
+        if (form ? !actor : IsGeneratedId(formId)) return std::nullopt;
+        const auto* base = actor ? actor->GetActorBase() : nullptr;
+        auto npc = NormalizeNpcIdentity({
+            { "formId", HexIndex(formId, 8) },
+            { "baseId", base ? HexIndex(base->GetFormID(), 8) : "" }
+        });
+        if (!npc || JsonString(*npc, "formId") != HexIndex(formId, 8)) return std::nullopt;
+        const auto name = actor ? ToUtf8(const_cast<RE::Actor*>(actor)->GetDisplayFullName()) : std::string{};
+        (*npc)["name"] = formId == 0x14 ? "Player" : name.empty() ? "NPC " + HexIndex(formId, 8) : name;
+        return npc;
+    }
+
+    std::optional<LegacyImport::Result> ReadLegacyExport()
+    {
+        try {
+            std::ifstream stream(LegacyExportFile(), std::ios::binary);
+            return LegacyImport::Merge(nlohmann::json::parse(stream), g_outfits, &FindLegacyCharacter);
+        } catch (const nlohmann::json::exception& error) {
+            SKSE::log::warn("Could not read OutfitSystemData.json: {}", error.what());
+            return std::nullopt;
+        }
+    }
+
+    nlohmann::json LegacyCounts(const LegacyImport::Result& result)
+    {
+        return {
+            { "outfits", result.outfits }, { "existingOutfits", result.existingOutfits }, { "skippedOutfits", result.skippedOutfits },
+            { "characters", result.characters }, { "movedCharacters", result.movedCharacters }, { "existingCharacters", result.existingCharacters },
+            { "skippedCharacters", result.skippedCharacters }
+        };
+    }
+
+    void SendLegacyState(MAGELIGHT_API::ViewId view, const char* status, const std::optional<LegacyImport::Result>& result,
+        const std::string& backup = {})
+    {
+        nlohmann::json state = { { "status", status } };
+        if (result) state.update(LegacyCounts(*result));
+        if (!backup.empty()) state["backup"] = backup;
+        if (g_magelight.v4()) g_magelight.v4()->InteropCall(view, "legacy:state", state.dump().c_str());
+    }
+
+    void OnLegacyRequested(MAGELIGHT_API::ViewId view, const char*, void*)
+    {
+        PostToGame([view] {
+            std::error_code error;
+            if (!std::filesystem::exists(LegacyExportFile(), error)) {
+                SendLegacyState(view, "none", std::nullopt);
+                return;
+            }
+            const auto result = ReadLegacyExport();
+            SendLegacyState(view, result ? "ready" : "unreadable", result);
+        });
+    }
+
+    // The name of the copy: empty when there is no outfits.json yet, nothing when it could not be made.
+    std::optional<std::string> BackupBeforeImport()
+    {
+        std::error_code error;
+        if (!std::filesystem::exists(OutfitFile(), error)) {
+            if (error) return std::nullopt;
+            return std::string{};
+        }
+        // Numbered, so that a second import does not replace the copy made before the first.
+        for (int number = 1; number < 1000; ++number) {
+            auto name = std::format("outfits.before-import-{}.json", number);
+            const auto backup = OutfitFile().parent_path() / name;
+            if (std::filesystem::exists(backup, error)) continue;
+            if (!std::filesystem::copy_file(OutfitFile(), backup, error) || error) return std::nullopt;
+            return name;
+        }
+        return std::nullopt;
+    }
+
+    void OnLegacyImport(MAGELIGHT_API::ViewId view, const char*, void*)
+    {
+        PostToGame([view] {
+            const auto result = ReadLegacyExport();
+            if (!result) {
+                SendLegacyState(view, "unreadable", std::nullopt);
+                return;
+            }
+            const auto previous = g_outfits;
+            const auto backup = BackupBeforeImport();
+            if (!backup) {
+                SKSE::log::error("Nothing was imported: outfits.json could not be backed up");
+                SendLegacyState(view, "failed", std::nullopt);
+                return;
+            }
+            g_outfits = ValidateOutfits(result->data);
+            if (!SaveOutfits()) {
+                g_outfits = previous;
+                SendLegacyState(view, "failed", std::nullopt);
+                return;
+            }
+            ++g_outfitsRevision;
+            SKSE::log::info("Imported from Skyrim Outfit System: {}", LegacyCounts(*result).dump());
+            SendOutfits(view);
+            SendLegacyState(view, "imported", result, *backup);
+            ApplyOutfits();
+        });
     }
 
     void ProcessNearbyNpcsRequest(void* user)
@@ -1602,6 +1743,8 @@ namespace
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "plugins:select", &OnPluginSelected, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "outfits:request", &OnOutfitsRequested, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "outfits:save", &OnOutfitsSaved, nullptr);
+        g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "legacy:request", &OnLegacyRequested, nullptr);
+        g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "legacy:import", &OnLegacyImport, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "npcs:request", &OnNearbyNpcsRequested, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "npcs:add", &OnNpcAdded, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "npcs:remove", &OnNpcRemoved, nullptr);

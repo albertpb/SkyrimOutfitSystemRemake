@@ -17,6 +17,9 @@ namespace OutfitRuntime
         "dungeons", "dungeonsSnow", "dungeonsRain"
     };
 
+    inline constexpr std::size_t kMaxOutfits = 500;
+    inline constexpr std::size_t kMaxManagedNpcs = 500;
+
     void InstallHooks();
     void InitializeEvents();
     void Configure(const nlohmann::json& data);

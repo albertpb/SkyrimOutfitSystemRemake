@@ -22,7 +22,7 @@ interface PreviewPayload {
 
 interface StoredVariant { name: string; items: ArmorInfo[]; }
 interface StoredOutfit { name: string; variants: StoredVariant[]; }
-interface StoredWardrobes { enabled: boolean; outfits: StoredOutfit[]; hoverPreview: boolean; previewSex?: PreviewSex; managedNpcs: ManagedNpc[]; }
+interface StoredWardrobes { enabled: boolean; outfits: StoredOutfit[]; hoverPreview: boolean; previewSex?: PreviewSex; managedNpcs: ManagedNpc[]; revision?: number; }
 
 export function App() {
   const send = useSend();
@@ -50,7 +50,9 @@ export function App() {
   const [hoveredItem, setHoveredItem] = useState<ArmorInfo | null>(null);
   const [hoverPreview, setHoverPreview] = useState(false);
   const [previewSex, setPreviewSex] = useState<PreviewSex>("female");
-  const [wardrobesLoaded, setWardrobesLoaded] = useState(false);
+  // The plugin raises the revision when it changes the outfits itself (an import); they are then loaded again.
+  const [loadedRevision, setLoadedRevision] = useState<number | null>(null);
+  const wardrobesLoaded = loadedRevision !== null;
   const [managedNpcs, setManagedNpcs] = useState<ManagedNpc[]>([]);
   const [npcRadius, setNpcRadius] = useState(15);
   const showsNpcs = screen === "add-npcs" || screen === "managed-npcs";
@@ -58,7 +60,9 @@ export function App() {
   useEffect(() => send("plugins:request"), [send]);
   useEffect(() => send("outfits:request"), [send]);
   useEffect(() => {
-    if (!storedWardrobes || wardrobesLoaded) return;
+    if (!storedWardrobes) return;
+    const revision = storedWardrobes.revision ?? 0;
+    if (loadedRevision === revision) return;
     const nextVariants: Record<string, string[]> = {};
     const nextItems: Record<string, ArmorInfo[]> = {};
     for (const outfit of storedWardrobes.outfits) {
@@ -72,8 +76,8 @@ export function App() {
     setHoverPreview(storedWardrobes.hoverPreview);
     setPreviewSex(storedWardrobes.previewSex ?? "female");
     setManagedNpcs(storedWardrobes.managedNpcs ?? []);
-    setWardrobesLoaded(true);
-  }, [storedWardrobes, wardrobesLoaded]);
+    setLoadedRevision(revision);
+  }, [storedWardrobes, loadedRevision]);
   useEffect(() => {
     if (!storedWardrobes) return;
     const incoming = storedWardrobes.managedNpcs ?? [];
@@ -121,8 +125,9 @@ export function App() {
   }, [send, previewItemFormIds, previewSex]);
 
   useEffect(() => {
-    if (!wardrobesLoaded) return;
+    if (loadedRevision === null) return;
     send("outfits:save", {
+      revision: loadedRevision,
       enabled,
       hoverPreview,
       previewSex,
@@ -132,7 +137,7 @@ export function App() {
         variants: (outfitVariants[name] ?? ["Default"]).map((variant) => ({ name: variant, items: variantItems[variantKey(name, variant)] ?? [] }))
       }))
     });
-  }, [send, wardrobesLoaded, enabled, hoverPreview, previewSex, managedNpcs, outfits, outfitVariants, variantItems]);
+  }, [send, loadedRevision, enabled, hoverPreview, previewSex, managedNpcs, outfits, outfitVariants, variantItems]);
 
   const addItem = (item: ArmorInfo) => {
     if (!selectedOutfit || !selectedVariant) return;

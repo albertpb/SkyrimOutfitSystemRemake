@@ -722,6 +722,10 @@ body {
 .managed-enabled { align-items: center; border-bottom: 1px solid rgb(213 164 94 / 25%); color: #e4ba7d; cursor: pointer; display: flex; font-size: 1.5rem; gap: .8rem; margin-top: .8rem; padding-bottom: 1.2rem; }
 .managed-enabled .checkbox { height: 1.7rem; width: 1.7rem; }
 .managed-location-heading { border-bottom: 1px solid rgb(213 164 94 / 25%); color: #e4ba7d; font-size: 1.45rem; font-weight: 400; margin: 0; padding-bottom: .65rem; }
+.legacy-import { border-top: 1px solid rgb(213 164 94 / 25%); display: grid; gap: 1rem; justify-items: start; max-width: 48rem; padding-top: 1.6rem; }
+.legacy-import h2 { color: #e4ba7d; font-size: 1.7rem; font-weight: 400; margin: 0; }
+.legacy-import > p { color: rgb(234 219 196 / 75%); font-size: 1.25rem; margin: 0; }
+.legacy-import .ornate-button { align-items: center; display: flex; font-size: 1.25rem; gap: .6rem; padding: .6rem 1.2rem; }
 .managed-weather-tabs { display: grid; gap: .5rem; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .managed-weather-tabs button { align-items: center; background: rgb(0 0 0 / 25%); border: 1px solid rgb(213 164 94 / 25%); color: #d9c6a9; cursor: pointer; display: flex; font-size: 1.15rem; gap: .5rem; justify-content: center; padding: .5rem .4rem; }
 .managed-weather-tabs button:hover { border-color: rgb(213 164 94 / 60%); }

@@ -19,7 +19,7 @@ endforeach()
 
 add_subdirectory(external/CommonLibSSE-NG)
 
-add_library(${PROJECT_NAME} SHARED src/main.cpp src/OutfitRuntime.cpp)
+add_library(${PROJECT_NAME} SHARED src/main.cpp src/OutfitRuntime.cpp src/LegacyImport.cpp)
 
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
 target_compile_options(${PROJECT_NAME} PRIVATE /EHsc)
