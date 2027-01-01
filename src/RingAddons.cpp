@@ -23,7 +23,7 @@ namespace
     constexpr std::string_view kModelFolder = "SkyrimOutfitSystemRemake\\Rings\\";
     constexpr std::uint32_t kMaxModelSize = 64 * 1024 * 1024;
 
-    using Key = std::tuple<const RE::TESObjectARMO*, const RE::TESObjectARMA*, RingModel::Finger, std::uint32_t>;
+    using Key = std::tuple<const RE::TESObjectARMO*, const RE::TESObjectARMA*, std::optional<RingModel::Finger>, std::uint32_t>;
 
     // The game only finds the models that were there when it started, so each new one borrows the name of a file that
     // comes with this mod (see CMakeLists.txt) and is opened in its place.
@@ -39,7 +39,7 @@ namespace
     std::vector<Placeholder> g_placeholders;
 
     std::mutex g_lock;
-    std::map<std::tuple<std::string, RingModel::Finger, std::uint32_t>, std::string> g_models;
+    std::map<std::tuple<std::string, std::optional<RingModel::Finger>, std::uint32_t>, std::string> g_models;
     std::map<Key, RingAddons::Ring> g_rings;
 
     std::filesystem::path MeshesFolder()
@@ -89,33 +89,37 @@ namespace
         return static_cast<bool>(stream);
     }
 
-    bool PrepareModel(const std::string& source, const std::string& target, RingModel::Finger finger, std::uint32_t slotIndex)
+    bool PrepareModel(const std::string& source, const std::string& target, std::optional<RingModel::Finger> finger, std::uint32_t slotIndex)
     {
         auto data = ReadModel(source);
         if (!data) {
-            SKSE::log::warn("Could not read the ring model {}", source);
+            SKSE::log::warn("Could not read the model {}", source);
             return false;
         }
         const auto result = RingModel::Adapt(*data, finger, static_cast<std::uint16_t>(30 + slotIndex));
         if (result == RingModel::Result::kUnsupported) {
-            SKSE::log::warn("The ring model {} cannot be moved to another finger", source);
+            SKSE::log::warn("The model {} cannot be adapted", source);
             return false;
         }
         if (!WriteModel(target, *data)) return false;
-        SKSE::log::info("Ring model {} prepared for {}{}", source, RingModel::FingerKey(finger),
+        if (!finger) {
+            SKSE::log::info("Amulet model {} prepared for slot {}", source, 30 + slotIndex);
+            return true;
+        }
+        SKSE::log::info("Ring model {} prepared for {}{}", source, RingModel::FingerKey(*finger),
             result == RingModel::Result::kKept ? "; it is not made for a single finger, so it stays where it was" : "");
         return true;
     }
 
     // The path to give the game for the model of that finger, whose file is written when needed.
-    std::optional<std::string> ModelFor(const char* original, RingModel::Finger finger, std::uint32_t slotIndex)
+    std::optional<std::string> ModelFor(const char* original, std::optional<RingModel::Finger> finger, std::uint32_t slotIndex)
     {
         const auto source = LowerPath(original);
         const std::tuple key{ source, finger, slotIndex };
         if (const auto known = g_models.find(key); known != g_models.end()) return known->second;
         std::uint64_t hash = 14695981039346656037ULL;  // FNV-1a
         for (const auto character : source) hash = (hash ^ static_cast<std::uint8_t>(character)) * 1099511628211ULL;
-        const auto stem = std::format("{:016x}_{}_{}", hash, RingModel::FingerKey(finger), 30 + slotIndex);
+        const auto stem = std::format("{:016x}_{}_{}", hash, finger ? RingModel::FingerKey(*finger) : "neck", 30 + slotIndex);
         const auto prepare = [&](const std::string& model, const std::string& file) {
             return PrepareModel(model, std::string(kModelFolder) + file, finger, slotIndex);
         };
@@ -270,7 +274,7 @@ namespace
         return copy;
     }
 
-    RE::TESObjectARMA* CopyAddon(const RE::TESObjectARMA& source, RingModel::Finger finger, std::uint32_t slotIndex)
+    RE::TESObjectARMA* CopyAddon(const RE::TESObjectARMA& source, std::optional<RingModel::Finger> finger, std::uint32_t slotIndex)
     {
         const auto models = [](auto& addon) {
             return std::array{ &addon.bipedModels[0], &addon.bipedModels[1], &addon.bipedModel1stPersons[0], &addon.bipedModel1stPersons[1] };
@@ -320,7 +324,7 @@ void RingAddons::InstallHooks()
     InstallFirstPersonHooks();
 }
 
-RingAddons::Ring RingAddons::Get(const RE::TESObjectARMO& armor, const RE::TESObjectARMA& addon, RingModel::Finger finger, std::uint32_t slotIndex)
+RingAddons::Ring RingAddons::Get(const RE::TESObjectARMO& armor, const RE::TESObjectARMA& addon, std::optional<RingModel::Finger> finger, std::uint32_t slotIndex)
 {
     std::scoped_lock lock(g_lock);
     const auto [entry, added] = g_rings.try_emplace(Key{ &armor, &addon, finger, slotIndex });

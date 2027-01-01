@@ -42,9 +42,9 @@ const fingerOptions = [
 ];
 
 /** Empty until the plugin has sent the slots, or when they are not to be shown. */
-function describeSlots(slots?: number[]) {
+function describeSlots(item: ArmorInfo, slots?: number[]) {
   if (!slots) return "";
-  if (!slots.length) return " · Not drawn, finger in use";
+  if (!slots.length) return item.slot === "Ring" ? " · Not drawn, finger in use" : " · Not drawn, no free slot";
   return ` · ${slots.length > 1 ? "Slots" : "Slot"} ${slots.join(", ")}`;
 }
 
@@ -99,7 +99,7 @@ export function WardrobesPanel({ plugins, items, outfits, variants, selectedOutf
               <article className="item-card flex items-center gap-4" key={item.formId}>
                 <div className={`item-thumbnail ${item.available === false || item.hidden ? "opacity-50" : ""}`}><PackageOpen size={28} /></div>
                 <div className="min-w-0 flex-1">
-                  <div className={item.available === false || item.hidden ? "opacity-50" : ""}><h3 className="truncate text-[1.44rem]">{item.name}</h3><p className="text-[1.14rem] text-parchment/65">{item.available === false ? `Unavailable · ${item.plugin}` : item.hidden ? `Hidden · ${item.slot}` : `${item.slot}${describeSlots(slots?.[item.formId])}`}</p></div>
+                  <div className={item.available === false || item.hidden ? "opacity-50" : ""}><h3 className="truncate text-[1.44rem]">{item.name}</h3><p className="text-[1.14rem] text-parchment/65">{item.available === false ? `Unavailable · ${item.plugin}` : item.hidden ? `Hidden · ${item.slot}` : `${item.slot}${describeSlots(item, slots?.[item.formId])}`}</p></div>
                   {item.slot === "Ring" && <div className="finger-select"><SkyrimSelect options={fingerOptions} value={item.finger ?? ""} onChange={(finger) => onItemFingerChange(item.formId, finger)} /></div>}
                 </div>
                 <button className="icon-button" onClick={() => onItemHiddenToggle(item.formId)} aria-pressed={Boolean(item.hidden)} aria-label={`Hide ${item.name}`} title={item.hidden ? "Show item" : "Hide item"}>{item.hidden ? <EyeOff size={18} /> : <Eye size={18} />}</button>

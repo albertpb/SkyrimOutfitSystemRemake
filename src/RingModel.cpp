@@ -13,6 +13,7 @@ namespace
 {
     using namespace RingModel;
 
+    constexpr std::uint16_t kAmuletSlot = 35;
     constexpr std::uint16_t kRingSlot = 36;
 
     struct Transform
@@ -351,7 +352,7 @@ std::string_view RingModel::FingerKey(Finger finger)
     return kFingers[static_cast<std::size_t>(finger)].key;
 }
 
-RingModel::Result RingModel::Adapt(std::vector<std::uint8_t>& nif, Finger finger, std::uint16_t slot)
+RingModel::Result RingModel::Adapt(std::vector<std::uint8_t>& nif, std::optional<Finger> finger, std::uint16_t slot)
 {
     auto adapted = nif;
     Bytes file(adapted);
@@ -359,7 +360,8 @@ RingModel::Result RingModel::Adapt(std::vector<std::uint8_t>& nif, Finger finger
     if (!ReadHeader(file, header)) return Result::kUnsupported;
 
     bool skinned = false;
-    bool movable = true;
+    bool movable = finger.has_value();
+    const auto ownSlot = finger ? kRingSlot : kAmuletSlot;
     std::optional<std::size_t> source;
     std::vector<BoneUse> uses;
     for (std::size_t block = 0; block < header.blocks.size(); ++block) {
@@ -405,15 +407,15 @@ RingModel::Result RingModel::Adapt(std::vector<std::uint8_t>& nif, Finger finger
         at += 4;
         if (!file.ok || !file.Has(at, static_cast<std::size_t>(partitions) * 4)) return Result::kUnsupported;
         for (std::uint32_t index = 0; index < partitions; ++index, at += 4) {
-            if (file.Get<std::uint16_t>(at + 2) == kRingSlot) file.Set(at + 2, slot);
+            if (file.Get<std::uint16_t>(at + 2) == ownSlot) file.Set(at + 2, slot);
         }
     }
-    if (!skinned || !file.ok) return Result::kUnsupported;
+    if ((finger && !skinned) || !file.ok) return Result::kUnsupported;
 
     movable = movable && source;
-    if (movable && *source != static_cast<std::size_t>(finger)) {
+    if (movable && *source != static_cast<std::size_t>(*finger)) {
         const auto& from = kFingers[*source];
-        const auto& to = kFingers[static_cast<std::size_t>(finger)];
+        const auto& to = kFingers[static_cast<std::size_t>(*finger)];
         const auto scale = to.radius / from.radius;
         Transform fit;  // from the space of one bone to that of the other
         fit.scale = scale;

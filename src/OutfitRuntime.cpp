@@ -27,6 +27,7 @@ namespace RE { class ActorWeightModel; }
 
 namespace
 {
+    constexpr auto kAmuletSlotMask = static_cast<std::uint32_t>(RE::BGSBipedObjectForm::BipedObjectSlot::kAmulet);
     constexpr auto kRingSlotMask = static_cast<std::uint32_t>(RE::BGSBipedObjectForm::BipedObjectSlot::kRing);
 
     struct OutfitPiece
@@ -306,7 +307,7 @@ namespace
         return mask;
     }
 
-    // Body slots that rings can be drawn in, as their position in the slot mask: the ones least used by armor first,
+    // Body slots that rings and extra amulets can be drawn in, as their position in the slot mask: the ones least used by armor first,
     // and none of those that hide hair, heads or skin.
     constexpr std::array<std::uint32_t, 14> kSpareSlots{ 28, 29, 27, 25, 23, 24, 26, 18, 19, 17, 15, 14, 16, 30 };
 
@@ -324,42 +325,70 @@ namespace
         return taken;
     }
 
-    struct PlacedRing
+    struct PlacedCopy
     {
-        RingAddons::Ring ring;
+        RingAddons::Ring copy;
         std::uint32_t slotIndex;
         bool firstPerson;
     };
 
-    // The ring on its finger, in the first spare slot that is not taken. Empty when it has to use its own slot.
-    std::vector<PlacedRing> PlaceRing(const OutfitPiece& piece, const RE::TESRace* race, std::uint32_t& taken)
+    // How a piece is drawn: as it is, or as copies in spare slots. Neither when there is no place for it.
+    struct PieceDrawing
     {
-        std::vector<PlacedRing> placed;
+        const OutfitPiece* piece;
+        bool asIs;
+        std::vector<PlacedCopy> copies;
+    };
+
+    // Takes the first spare slot that is free. Empty when there is none or the model cannot be adapted.
+    std::vector<PlacedCopy> PlaceCopies(const OutfitPiece& piece, const RE::TESRace& race, std::uint32_t& taken)
+    {
+        std::vector<PlacedCopy> copies;
         for (auto* addon : piece.armor->armorAddons) {
-            if (!addon || !addon->IsValidRace(const_cast<RE::TESRace*>(race))) continue;
+            if (!addon || !addon->IsValidRace(const_cast<RE::TESRace*>(&race))) continue;
             const auto slot = std::ranges::find_if(kSpareSlots, [&](auto index) { return (taken & (1u << index)) == 0; });
             if (slot == kSpareSlots.end()) break;
-            const auto ring = RingAddons::Get(*piece.armor, *addon, *piece.finger, *slot);
-            if (!ring.addon) continue;
+            const auto copy = RingAddons::Get(*piece.armor, *addon, piece.finger, *slot);
+            if (!copy.addon) continue;
             taken |= 1u << *slot;
-            placed.push_back({ ring, *slot, addon->HasPartOf(RE::BGSBipedObjectForm::BipedObjectSlot::kRing) });
+            copies.push_back({ copy, *slot, piece.finger && addon->HasPartOf(RE::BGSBipedObjectForm::BipedObjectSlot::kRing) });
         }
-        return placed;
+        return copies;
     }
 
-    // False when the ring has to be drawn in its own slot.
-    bool ApplyRing(const OutfitPiece& piece, RE::TESRace* race, RE::ActorWeightModel* model, bool female, std::uint32_t& taken)
+    // Rings with a finger go to spare slots, and so do all the amulets but the first one, which keeps the usual slot
+    // unless other armor has it.
+    std::vector<PieceDrawing> PlanDrawing(const Outfit& outfit, const RE::TESRace& race)
     {
-        const auto placed = PlaceRing(piece, race, taken);
-        for (const auto& [ring, slotIndex, firstPerson] : placed) {
-            // In first person the game only draws the slots that the race lists for it, and the spare ones are not there.
-            auto& firstPersonSlots = race->bipedModelData.bipedObjectSlots;
-            const auto listed = firstPersonSlots;
-            if (firstPerson) firstPersonSlots.set(static_cast<RE::BGSBipedObjectForm::BipedObjectSlot>(1u << slotIndex));
-            ring.addon->InitWornArmorAddon(ring.armor, reinterpret_cast<RE::BSTSmartPointer<RE::BipedAnim>*>(model), female ? RE::SEX::kFemale : RE::SEX::kMale);
-            firstPersonSlots = listed;
+        const auto isAmulet = [](const OutfitPiece& piece) { return piece.armor->GetSlotMask().underlying() == kAmuletSlotMask; };
+        bool amuletSlotFree = std::ranges::none_of(outfit, [&](const auto& piece) {
+            return !isAmulet(piece) && (piece.armor->GetSlotMask().underlying() & kAmuletSlotMask) != 0;
+        });
+        auto taken = TakenSlots(outfit);
+        std::vector<PieceDrawing> drawings;
+        drawings.reserve(outfit.size());
+        for (const auto& piece : outfit) {
+            const bool amulet = isAmulet(piece);
+            PieceDrawing drawing{ &piece, !piece.finger && (!amulet || amuletSlotFree), {} };
+            if (amulet) amuletSlotFree = false;
+            if (!drawing.asIs) {
+                drawing.copies = PlaceCopies(piece, race, taken);
+                // A ring can still go in its usual slot; an amulet there would take off the first one.
+                drawing.asIs = drawing.copies.empty() && piece.finger;
+            }
+            drawings.push_back(std::move(drawing));
         }
-        return !placed.empty();
+        return drawings;
+    }
+
+    void ApplyCopy(const PlacedCopy& placed, RE::TESRace& race, RE::ActorWeightModel* model, bool female)
+    {
+        // In first person the game only draws the slots that the race lists for it, and the spare ones are not there.
+        auto& firstPersonSlots = race.bipedModelData.bipedObjectSlots;
+        const auto listed = firstPersonSlots;
+        if (placed.firstPerson) firstPersonSlots.set(static_cast<RE::BGSBipedObjectForm::BipedObjectSlot>(1u << placed.slotIndex));
+        placed.copy.addon->InitWornArmorAddon(placed.copy.armor, reinterpret_cast<RE::BSTSmartPointer<RE::BipedAnim>*>(model), female ? RE::SEX::kFemale : RE::SEX::kMale);
+        firstPersonSlots = listed;
     }
 
     void ApplyVisualArmor(RE::Actor* actor, RE::ActorWeightModel* model)
@@ -368,13 +397,13 @@ namespace
         auto* base = actor->GetActorBase();
         if (!base || !base->race) return;
         const auto outfit = ResolveVisualArmor(*actor);
-        auto taken = TakenSlots(outfit);
-        for (const auto& piece : outfit) {
-            if (!piece.finger) ApplyArmorAddon(piece.armor, base->race, model, base->IsFemale());
+        const auto drawings = PlanDrawing(outfit, *base->race);
+        for (const auto& drawing : drawings) {
+            if (drawing.asIs && !drawing.piece->finger) ApplyArmorAddon(drawing.piece->armor, base->race, model, base->IsFemale());
         }
-        for (const auto& piece : outfit) {
-            if (!piece.finger || ApplyRing(piece, base->race, model, base->IsFemale(), taken)) continue;
-            ApplyArmorAddon(piece.armor, base->race, model, base->IsFemale());
+        for (const auto& drawing : drawings) {
+            if (drawing.asIs && drawing.piece->finger) ApplyArmorAddon(drawing.piece->armor, base->race, model, base->IsFemale());
+            for (const auto& copy : drawing.copies) ApplyCopy(copy, *base->race, model, base->IsFemale());
         }
     }
 
@@ -735,14 +764,11 @@ std::vector<std::uint32_t> OutfitRuntime::DrawnSlots(const std::vector<PreviewIt
 {
     Outfit outfit;
     for (const auto& item : items) AddPiece(outfit, item.armorId, item.finger);
-    auto taken = TakenSlots(outfit);
     std::unordered_map<RE::FormID, std::uint32_t> slots;
-    for (const auto& piece : outfit) {
-        std::uint32_t mask = 0;
-        if (piece.finger) {
-            for (const auto& placed : PlaceRing(piece, &race, taken)) mask |= 1u << placed.slotIndex;
-        }
-        slots[piece.armor->GetFormID()] = mask ? mask : piece.armor->GetSlotMask().underlying();
+    for (const auto& drawing : PlanDrawing(outfit, race)) {
+        auto& mask = slots[drawing.piece->armor->GetFormID()];
+        if (drawing.asIs) mask = drawing.piece->armor->GetSlotMask().underlying();
+        for (const auto& copy : drawing.copies) mask |= 1u << copy.slotIndex;
     }
     std::vector<std::uint32_t> result;
     for (const auto& item : items) {
