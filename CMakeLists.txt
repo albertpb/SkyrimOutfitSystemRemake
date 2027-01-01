@@ -19,7 +19,7 @@ endforeach()
 
 add_subdirectory(external/CommonLibSSE-NG)
 
-add_library(${PROJECT_NAME} SHARED src/main.cpp src/OutfitRuntime.cpp src/LegacyImport.cpp)
+add_library(${PROJECT_NAME} SHARED src/main.cpp src/OutfitRuntime.cpp src/LegacyImport.cpp src/RingModel.cpp src/RingAddons.cpp)
 
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
 target_compile_options(${PROJECT_NAME} PRIVATE /EHsc)
@@ -70,6 +70,19 @@ add_dependencies(${PROJECT_NAME} BuildWardrobeUI)
 set_target_properties(${PROJECT_NAME} PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/dist/Data/SKSE/Plugins"
 )
+
+# The game only finds the models that are there when it starts. These stand in for the ring models that the plugin makes
+# while the game runs: see RingAddons.cpp, which has the same count.
+set(RING_FOLDER "${CMAKE_SOURCE_DIR}/dist/Data/Meshes/SkyrimOutfitSystemRemake/Rings")
+foreach(INDEX RANGE 0 199)
+    string(LENGTH "${INDEX}" DIGITS)
+    math(EXPR MISSING "3 - ${DIGITS}")
+    string(REPEAT "0" ${MISSING} ZEROS)
+    foreach(WEIGHT 0 1)
+        file(CONFIGURE OUTPUT "${RING_FOLDER}/ring${ZEROS}${INDEX}_${WEIGHT}.nif"
+            CONTENT "Placeholder for a ring model\n" @ONLY NEWLINE_STYLE LF)
+    endforeach()
+endforeach()
 
 # Redistributing these components requires shipping their license texts.
 add_custom_target(DeployLicenses ALL

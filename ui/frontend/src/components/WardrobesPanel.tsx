@@ -20,9 +20,32 @@ export interface ArmorInfo {
   available?: boolean;
   /** Kept in the variant but not worn. */
   hidden?: boolean;
+  /** Only for rings. Without it the ring is drawn where its author put it. */
+  finger?: string;
   slot: string;
   type: string;
   weight: number;
+}
+
+const fingerOptions = [
+  { value: "", label: "Default finger" },
+  { value: "leftThumb", label: "Left thumb" },
+  { value: "leftIndex", label: "Left index" },
+  { value: "leftMiddle", label: "Left middle" },
+  { value: "leftRing", label: "Left ring" },
+  { value: "leftPinky", label: "Left pinky" },
+  { value: "rightThumb", label: "Right thumb" },
+  { value: "rightIndex", label: "Right index" },
+  { value: "rightMiddle", label: "Right middle" },
+  { value: "rightRing", label: "Right ring" },
+  { value: "rightPinky", label: "Right pinky" }
+];
+
+/** Empty until the plugin has sent the slots, or when they are not to be shown. */
+function describeSlots(slots?: number[]) {
+  if (!slots) return "";
+  if (!slots.length) return " · Not drawn, finger in use";
+  return ` · ${slots.length > 1 ? "Slots" : "Slot"} ${slots.join(", ")}`;
 }
 
 export type PreviewSex = "female" | "male";
@@ -33,7 +56,7 @@ interface PreviewState {
   reason?: string;
 }
 
-export function WardrobesPanel({ plugins, items, outfits, variants, selectedOutfit, selectedVariant, selectedPlugin, query, variantItems, preview, previewSex, onPreviewSexChange, onPreviewOrbit, onItemHover, onOutfitSelect, onVariantSelect, onPluginSelect, onQueryChange, onItemAdd, onItemHiddenToggle, onItemRemove, onOutfitAdd, onOutfitRename, onOutfitRemove, onVariantAdd, onVariantRename, onVariantRemove }: { plugins: PluginInfo[]; items: ArmorInfo[]; outfits: string[]; variants: string[]; selectedOutfit: string; selectedVariant: string; selectedPlugin: string; query: string; variantItems: ArmorInfo[]; preview: PreviewState; previewSex: PreviewSex; onPreviewSexChange: (sex: PreviewSex) => void; onPreviewOrbit: (dx: number) => void; onItemHover: (item: ArmorInfo | null) => void; onOutfitSelect: (outfit: string) => void; onVariantSelect: (variant: string) => void; onPluginSelect: (plugin: string) => void; onQueryChange: (query: string) => void; onItemAdd: (item: ArmorInfo) => void; onItemHiddenToggle: (formId: string) => void; onItemRemove: (formId: string) => void; onOutfitAdd: () => void; onOutfitRename: () => void; onOutfitRemove: () => void; onVariantAdd: () => void; onVariantRename: () => void; onVariantRemove: () => void }) {
+export function WardrobesPanel({ plugins, items, outfits, variants, selectedOutfit, selectedVariant, selectedPlugin, query, variantItems, slots, preview, previewSex, onPreviewSexChange, onPreviewOrbit, onItemHover, onOutfitSelect, onVariantSelect, onPluginSelect, onQueryChange, onItemAdd, onItemHiddenToggle, onItemFingerChange, onItemRemove, onOutfitAdd, onOutfitRename, onOutfitRemove, onVariantAdd, onVariantRename, onVariantRemove }: { plugins: PluginInfo[]; items: ArmorInfo[]; outfits: string[]; variants: string[]; selectedOutfit: string; selectedVariant: string; selectedPlugin: string; query: string; variantItems: ArmorInfo[]; slots?: Record<string, number[]>; preview: PreviewState; previewSex: PreviewSex; onPreviewSexChange: (sex: PreviewSex) => void; onPreviewOrbit: (dx: number) => void; onItemHover: (item: ArmorInfo | null) => void; onOutfitSelect: (outfit: string) => void; onVariantSelect: (variant: string) => void; onPluginSelect: (plugin: string) => void; onQueryChange: (query: string) => void; onItemAdd: (item: ArmorInfo) => void; onItemHiddenToggle: (formId: string) => void; onItemFingerChange: (formId: string, finger: string) => void; onItemRemove: (formId: string) => void; onOutfitAdd: () => void; onOutfitRename: () => void; onOutfitRemove: () => void; onVariantAdd: () => void; onVariantRename: () => void; onVariantRemove: () => void }) {
   const filteredItems = items.filter((item) => item.name.toLowerCase().includes(query.toLowerCase()));
   const visiblePlugins = plugins.filter((plugin) => plugin.armorCount > 0);
   const canAddItems = Boolean(selectedOutfit && selectedVariant);
@@ -75,7 +98,10 @@ export function WardrobesPanel({ plugins, items, outfits, variants, selectedOutf
             {variantItems.length ? variantItems.map((item) => (
               <article className="item-card flex items-center gap-4" key={item.formId}>
                 <div className={`item-thumbnail ${item.available === false || item.hidden ? "opacity-50" : ""}`}><PackageOpen size={28} /></div>
-                <div className={`min-w-0 flex-1 ${item.available === false || item.hidden ? "opacity-50" : ""}`}><h3 className="truncate text-[1.44rem]">{item.name}</h3><p className="text-[1.14rem] text-parchment/65">{item.available === false ? `Unavailable · ${item.plugin}` : item.hidden ? `Hidden · ${item.slot}` : item.slot}</p></div>
+                <div className="min-w-0 flex-1">
+                  <div className={item.available === false || item.hidden ? "opacity-50" : ""}><h3 className="truncate text-[1.44rem]">{item.name}</h3><p className="text-[1.14rem] text-parchment/65">{item.available === false ? `Unavailable · ${item.plugin}` : item.hidden ? `Hidden · ${item.slot}` : `${item.slot}${describeSlots(slots?.[item.formId])}`}</p></div>
+                  {item.slot === "Ring" && <div className="finger-select"><SkyrimSelect options={fingerOptions} value={item.finger ?? ""} onChange={(finger) => onItemFingerChange(item.formId, finger)} /></div>}
+                </div>
                 <button className="icon-button" onClick={() => onItemHiddenToggle(item.formId)} aria-pressed={Boolean(item.hidden)} aria-label={`Hide ${item.name}`} title={item.hidden ? "Show item" : "Hide item"}>{item.hidden ? <EyeOff size={18} /> : <Eye size={18} />}</button>
                 <button className="icon-button" onClick={() => onItemRemove(item.formId)} aria-label={`Remove ${item.name}`}><X size={20} /></button>
               </article>

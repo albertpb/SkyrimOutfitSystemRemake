@@ -6,12 +6,15 @@
 #include <xbyak/xbyak.h>
 
 #include "ActorVirtuals.h"
+#include "RingAddons.h"
 
+#include <algorithm>
 #include <bit>
 #include <charconv>
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <string>
 #include <string_view>
@@ -24,17 +27,45 @@ namespace RE { class ActorWeightModel; }
 
 namespace
 {
+    constexpr auto kRingSlotMask = static_cast<std::uint32_t>(RE::BGSBipedObjectForm::BipedObjectSlot::kRing);
+
+    struct OutfitPiece
+    {
+        RE::TESObjectARMO* armor{ nullptr };
+        std::optional<RingModel::Finger> finger;  // only for rings; without one the ring uses its usual slot and place
+
+        // The places the piece takes: the body slots, and above them one for each finger.
+        std::uint64_t Places() const
+        {
+            std::uint64_t places = armor->GetSlotMask().underlying();
+            if (finger) places = (places & ~std::uint64_t{ kRingSlotMask }) | (std::uint64_t{ 1 } << (32 + static_cast<std::uint32_t>(*finger)));
+            return places;
+        }
+    };
+
+    using Outfit = std::vector<OutfitPiece>;
+
+    // Of several rings on the same finger only the first one is worn.
+    void AddPiece(Outfit& outfit, RE::FormID armorId, std::optional<RingModel::Finger> finger)
+    {
+        auto* armor = RE::TESForm::LookupByID<RE::TESObjectARMO>(armorId);
+        if (!armor) return;
+        if (!armor->HasPartOf(RE::BGSBipedObjectForm::BipedObjectSlot::kRing)) finger.reset();
+        if (finger && std::ranges::contains(outfit, finger, &OutfitPiece::finger)) return;
+        outfit.push_back({ armor, finger });
+    }
+
     struct ActorAssignment
     {
         bool enabled{ true };
-        std::unordered_map<std::string, std::vector<RE::TESObjectARMO*>> contexts;
+        std::unordered_map<std::string, Outfit> contexts;
     };
 
     std::shared_mutex g_assignmentLock;
     bool g_enabled = true;
     std::unordered_map<RE::FormID, ActorAssignment> g_assignments;
     std::unordered_set<RE::FormID> g_refreshIds;
-    std::unordered_map<RE::FormID, std::vector<RE::TESObjectARMO*>> g_previewOutfits;
+    std::unordered_map<RE::FormID, Outfit> g_previewOutfits;
     SKSE::Trampoline* g_branchTrampoline = nullptr;
     std::unique_ptr<SKSE::Trampoline> g_localTrampoline;
 
@@ -88,7 +119,7 @@ namespace
 
     using Contexts = decltype(ActorAssignment::contexts);
 
-    const std::vector<RE::TESObjectARMO*>* FindOutfit(const Contexts& contexts, std::string_view context)
+    const Outfit* FindOutfit(const Contexts& contexts, std::string_view context)
     {
         const auto match = contexts.find(std::string(context));
         return match != contexts.end() && !match->second.empty() ? &match->second : nullptr;
@@ -184,11 +215,11 @@ namespace
     }
 
     // Shows the invisible item with the outfits whose armor covers, by the same rules as The New Gentleman.
-    void AddGentlemanCover(RE::Actor& actor, std::vector<RE::TESObjectARMO*>& outfit)
+    void AddGentlemanCover(RE::Actor& actor, Outfit& outfit)
     {
         if (!g_gentleman.cover || outfit.empty()) return;
         // Under a global outfit the real armor can bring the item along, but the outfit may have replaced what covered.
-        std::erase(outfit, g_gentleman.cover);
+        std::erase_if(outfit, [](const auto& piece) { return piece.armor == g_gentleman.cover; });
 
         constexpr auto kSlot = RE::BGSBipedObjectForm::BipedObjectSlot::kModPelvisSecondary;
         const auto* base = actor.GetActorBase();
@@ -198,8 +229,8 @@ namespace
         if (female && !base->HasKeyword(g_gentleman.gentlewoman)) return;
 
         bool covered = false;
-        for (const auto* armor : outfit) {
-            if (!armor) continue;
+        for (const auto& piece : outfit) {
+            const auto* armor = piece.armor;
             if (armor->HasPartOf(kSlot)) return;
             for (const auto* addon : armor->armorAddons) {
                 if (addon && addon->HasPartOf(kSlot)) return;
@@ -207,11 +238,11 @@ namespace
             covered = covered || armor->HasKeyword(g_gentleman.covering) ||
                 armor->HasKeyword(female ? g_gentleman.revealingOnMen : g_gentleman.revealingOnWomen);
         }
-        if (covered) outfit.push_back(g_gentleman.cover);
+        if (covered) outfit.push_back({ g_gentleman.cover, std::nullopt });
     }
 
     // An empty result leaves the actor's own armor on show.
-    std::vector<RE::TESObjectARMO*> ResolveOutfit(RE::Actor& actor)
+    Outfit ResolveOutfit(RE::Actor& actor)
     {
         std::shared_lock lock(g_assignmentLock);
         if (const auto preview = g_previewOutfits.find(actor.GetFormID()); preview != g_previewOutfits.end()) return preview->second;
@@ -221,24 +252,31 @@ namespace
         const auto& contexts = found->second.contexts;
         const auto* active = FindOutfit(contexts, FindActiveContext(actor, contexts));
         const auto* global = FindOutfit(contexts, "global");
-        if (!global) return active ? *active : std::vector<RE::TESObjectARMO*>{};
+        if (!global) return active ? *active : Outfit{};
 
         // The global outfit goes over the active one, or over the real armor when there is none, and replaces every
-        // piece that shares a slot with it.
-        auto armor = active ? *active : WornArmor(actor);
-        std::uint32_t globalSlots = 0;
-        for (const auto* item : *global) globalSlots |= item->GetSlotMask().underlying();
-        std::erase_if(armor, [&](const auto* item) { return (item->GetSlotMask().underlying() & globalSlots) != 0; });
-        armor.insert(armor.end(), global->begin(), global->end());
-        return armor;
+        // piece that shares a place with it.
+        Outfit outfit;
+        if (active) {
+            outfit = *active;
+        } else {
+            for (auto* armor : WornArmor(actor)) outfit.push_back({ armor, std::nullopt });
+        }
+        std::erase_if(outfit, [&](const auto& piece) {
+            return std::ranges::any_of(*global, [&](const auto& other) {
+                return other.armor == piece.armor || (other.Places() & piece.Places()) != 0;
+            });
+        });
+        outfit.insert(outfit.end(), global->begin(), global->end());
+        return outfit;
     }
 
     // The outfit as it is drawn.
-    std::vector<RE::TESObjectARMO*> ResolveVisualArmor(RE::Actor& actor)
+    Outfit ResolveVisualArmor(RE::Actor& actor)
     {
-        auto armor = ResolveOutfit(actor);
-        AddGentlemanCover(actor, armor);
-        return armor;
+        auto outfit = ResolveOutfit(actor);
+        AddGentlemanCover(actor, outfit);
+        return outfit;
     }
 
     bool ShouldOverrideSkinning(RE::TESObjectREFR* reference)
@@ -264,10 +302,64 @@ namespace
         auto* actor = reference ? reference->As<RE::Actor>() : nullptr;
         std::uint32_t mask = 0;
         if (!actor) return mask;
-        for (const auto* armor : ResolveVisualArmor(*actor)) {
-            if (armor) mask |= armor->GetSlotMask().underlying();
-        }
+        for (const auto& piece : ResolveVisualArmor(*actor)) mask |= piece.armor->GetSlotMask().underlying();
         return mask;
+    }
+
+    // Body slots that rings can be drawn in, as their position in the slot mask: the ones least used by armor first,
+    // and none of those that hide hair, heads or skin.
+    constexpr std::array<std::uint32_t, 14> kSpareSlots{ 28, 29, 27, 25, 23, 24, 26, 18, 19, 17, 15, 14, 16, 30 };
+
+    // The slots that the pieces without a finger are drawn in.
+    std::uint32_t TakenSlots(const Outfit& outfit)
+    {
+        std::uint32_t taken = 0;
+        for (const auto& piece : outfit) {
+            if (piece.finger) continue;
+            taken |= piece.armor->GetSlotMask().underlying();
+            for (const auto* addon : piece.armor->armorAddons) {
+                if (addon) taken |= addon->GetSlotMask().underlying();
+            }
+        }
+        return taken;
+    }
+
+    struct PlacedRing
+    {
+        RingAddons::Ring ring;
+        std::uint32_t slotIndex;
+        bool firstPerson;
+    };
+
+    // The ring on its finger, in the first spare slot that is not taken. Empty when it has to use its own slot.
+    std::vector<PlacedRing> PlaceRing(const OutfitPiece& piece, const RE::TESRace* race, std::uint32_t& taken)
+    {
+        std::vector<PlacedRing> placed;
+        for (auto* addon : piece.armor->armorAddons) {
+            if (!addon || !addon->IsValidRace(const_cast<RE::TESRace*>(race))) continue;
+            const auto slot = std::ranges::find_if(kSpareSlots, [&](auto index) { return (taken & (1u << index)) == 0; });
+            if (slot == kSpareSlots.end()) break;
+            const auto ring = RingAddons::Get(*piece.armor, *addon, *piece.finger, *slot);
+            if (!ring.addon) continue;
+            taken |= 1u << *slot;
+            placed.push_back({ ring, *slot, addon->HasPartOf(RE::BGSBipedObjectForm::BipedObjectSlot::kRing) });
+        }
+        return placed;
+    }
+
+    // False when the ring has to be drawn in its own slot.
+    bool ApplyRing(const OutfitPiece& piece, RE::TESRace* race, RE::ActorWeightModel* model, bool female, std::uint32_t& taken)
+    {
+        const auto placed = PlaceRing(piece, race, taken);
+        for (const auto& [ring, slotIndex, firstPerson] : placed) {
+            // In first person the game only draws the slots that the race lists for it, and the spare ones are not there.
+            auto& firstPersonSlots = race->bipedModelData.bipedObjectSlots;
+            const auto listed = firstPersonSlots;
+            if (firstPerson) firstPersonSlots.set(static_cast<RE::BGSBipedObjectForm::BipedObjectSlot>(1u << slotIndex));
+            ring.addon->InitWornArmorAddon(ring.armor, reinterpret_cast<RE::BSTSmartPointer<RE::BipedAnim>*>(model), female ? RE::SEX::kFemale : RE::SEX::kMale);
+            firstPersonSlots = listed;
+        }
+        return !placed.empty();
     }
 
     void ApplyVisualArmor(RE::Actor* actor, RE::ActorWeightModel* model)
@@ -275,8 +367,14 @@ namespace
         if (!actor || !model) return;
         auto* base = actor->GetActorBase();
         if (!base || !base->race) return;
-        for (const auto* armor : ResolveVisualArmor(*actor)) {
-            if (armor) ApplyArmorAddon(armor, base->race, model, base->IsFemale());
+        const auto outfit = ResolveVisualArmor(*actor);
+        auto taken = TakenSlots(outfit);
+        for (const auto& piece : outfit) {
+            if (!piece.finger) ApplyArmorAddon(piece.armor, base->race, model, base->IsFemale());
+        }
+        for (const auto& piece : outfit) {
+            if (!piece.finger || ApplyRing(piece, base->race, model, base->IsFemale(), taken)) continue;
+            ApplyArmorAddon(piece.armor, base->race, model, base->IsFemale());
         }
     }
 
@@ -556,6 +654,7 @@ void OutfitRuntime::InstallHooks()
     SKSE::log::info("Installed visual outfit ArmorAddon hooks");
     if (REL::Module::IsAE()) ApplyWornArmorHooks<true>(); else ApplyWornArmorHooks<false>();
     PlayerUpdateHook::Install();
+    RingAddons::InstallHooks();
 }
 
 void OutfitRuntime::InitializeEvents()
@@ -568,18 +667,18 @@ void OutfitRuntime::InitializeEvents()
 
 void OutfitRuntime::Configure(const nlohmann::json& data)
 {
-    std::unordered_map<std::string, std::vector<RE::TESObjectARMO*>> outfits;
+    std::unordered_map<std::string, Outfit> outfits;
     for (const auto& outfit : data.value("outfits", nlohmann::json::array())) {
         const auto outfitName = outfit.value("name", "");
         for (const auto& variant : outfit.value("variants", nlohmann::json::array())) {
-            std::vector<RE::TESObjectARMO*> armor;
+            Outfit armor;
             for (const auto& item : variant.value("items", nlohmann::json::array())) {
                 if (item.value("hidden", false)) continue;
                 const auto text = item.value("formId", "");
                 RE::FormID id = 0;
                 const auto parsed = std::from_chars(text.data(), text.data() + text.size(), id, 16);
                 if (parsed.ec == std::errc{} && parsed.ptr == text.data() + text.size()) {
-                    if (auto* form = RE::TESForm::LookupByID<RE::TESObjectARMO>(id)) armor.push_back(form);
+                    AddPiece(armor, id, RingModel::FingerFromKey(item.value("finger", "")));
                 }
             }
             outfits[outfitName + '\x1F' + variant.value("name", "Default")] = std::move(armor);
@@ -623,15 +722,34 @@ void OutfitRuntime::RefreshAll()
     }
 }
 
-void OutfitRuntime::SetPreviewOutfit(RE::FormID actorId, const std::vector<RE::FormID>& armorIds)
+void OutfitRuntime::SetPreviewOutfit(RE::FormID actorId, const std::vector<PreviewItem>& items)
 {
-    std::vector<RE::TESObjectARMO*> armor;
-    armor.reserve(armorIds.size());
-    for (const auto id : armorIds) {
-        if (auto* form = RE::TESForm::LookupByID<RE::TESObjectARMO>(id)) armor.push_back(form);
-    }
+    Outfit armor;
+    armor.reserve(items.size());
+    for (const auto& item : items) AddPiece(armor, item.armorId, item.finger);
     std::unique_lock lock(g_assignmentLock);
     if (armor.empty()) g_previewOutfits.erase(actorId); else g_previewOutfits[actorId] = std::move(armor);
+}
+
+std::vector<std::uint32_t> OutfitRuntime::DrawnSlots(const std::vector<PreviewItem>& items, const RE::TESRace& race)
+{
+    Outfit outfit;
+    for (const auto& item : items) AddPiece(outfit, item.armorId, item.finger);
+    auto taken = TakenSlots(outfit);
+    std::unordered_map<RE::FormID, std::uint32_t> slots;
+    for (const auto& piece : outfit) {
+        std::uint32_t mask = 0;
+        if (piece.finger) {
+            for (const auto& placed : PlaceRing(piece, &race, taken)) mask |= 1u << placed.slotIndex;
+        }
+        slots[piece.armor->GetFormID()] = mask ? mask : piece.armor->GetSlotMask().underlying();
+    }
+    std::vector<std::uint32_t> result;
+    for (const auto& item : items) {
+        const auto found = slots.find(item.armorId);
+        result.push_back(found != slots.end() ? found->second : 0);
+    }
+    return result;
 }
 
 void OutfitRuntime::ClearPreviewOutfit(RE::FormID actorId)

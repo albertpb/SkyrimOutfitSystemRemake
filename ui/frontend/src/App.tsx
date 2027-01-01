@@ -22,7 +22,7 @@ interface PreviewPayload {
 
 interface StoredVariant { name: string; items: ArmorInfo[]; }
 interface StoredOutfit { name: string; variants: StoredVariant[]; }
-interface StoredWardrobes { enabled: boolean; outfits: StoredOutfit[]; hoverPreview: boolean; previewSex?: PreviewSex; managedNpcs: ManagedNpc[]; revision?: number; }
+interface StoredWardrobes { enabled: boolean; outfits: StoredOutfit[]; hoverPreview: boolean; showSlots?: boolean; previewSex?: PreviewSex; managedNpcs: ManagedNpc[]; revision?: number; }
 
 export function App() {
   const send = useSend();
@@ -31,6 +31,7 @@ export function App() {
   const armorList = useChannel<ArmorListPayload>("items:list", { plugin: "", items: [] });
   const preview = useChannel<PreviewPayload>("preview:state", { state: "idle" });
   const storedWardrobes = useChannel<StoredWardrobes | null>("outfits:state", null);
+  const variantSlots = useChannel<Record<string, number[]>>("variant:slots", {});
   const nearbyNpcs = useChannel<NearbyNpc[]>("npcs:nearby", []);
   const [screen, setScreen] = useState<Screen>("wardrobes");
   const [enabled, setEnabled] = useState(true);
@@ -49,6 +50,7 @@ export function App() {
   const [variantItems, setVariantItems] = useState<Record<string, ArmorInfo[]>>({});
   const [hoveredItem, setHoveredItem] = useState<ArmorInfo | null>(null);
   const [hoverPreview, setHoverPreview] = useState(false);
+  const [showSlots, setShowSlots] = useState(false);
   const [previewSex, setPreviewSex] = useState<PreviewSex>("female");
   // The plugin raises the revision when it changes the outfits itself (an import); they are then loaded again.
   const [loadedRevision, setLoadedRevision] = useState<number | null>(null);
@@ -74,6 +76,7 @@ export function App() {
     setVariantItems(nextItems);
     setEnabled(storedWardrobes.enabled ?? true);
     setHoverPreview(storedWardrobes.hoverPreview);
+    setShowSlots(storedWardrobes.showSlots ?? false);
     setPreviewSex(storedWardrobes.previewSex ?? "female");
     setManagedNpcs(storedWardrobes.managedNpcs ?? []);
     setLoadedRevision(revision);
@@ -104,8 +107,11 @@ export function App() {
   const selectedItems = selectedOutfit && selectedVariant ? variantItems[variantKey(selectedOutfit, selectedVariant)] ?? [] : [];
   const wornItems = selectedItems.filter((item) => !item.hidden);
   const previewItems = hoverPreview && hoveredItem && !wornItems.some((item) => item.formId === hoveredItem.formId) ? [...wornItems, hoveredItem] : wornItems;
-  const previewFormIds = previewItems.filter((item) => item.available !== false).map((item) => item.formId);
-  const previewItemFormIds = previewFormIds.join(",");
+  const toPieces = (pieces: ArmorInfo[]) => pieces.filter((item) => item.available !== false).map(({ formId, finger }) => ({ formId, finger }));
+  const previewPieces = toPieces(previewItems);
+  const previewKey = JSON.stringify(previewPieces);
+  const wornPieces = toPieces(wornItems);
+  const wornKey = JSON.stringify(wornPieces);
 
   useEffect(() => setHoveredItem(null), [selectedOutfit, selectedVariant, selectedPlugin]);
 
@@ -117,12 +123,17 @@ export function App() {
     // The short delay merges leaving one item and entering the next into a single change. The picture updates with
     // it; the later refreshes only matter for models that the game still had to load.
     const timers = [
-      window.setTimeout(() => send("preview:set-items", { items: previewFormIds }), 20),
+      window.setTimeout(() => send("preview:set-items", { items: previewPieces }), 20),
       window.setTimeout(() => send("preview:refresh"), 250),
       window.setTimeout(() => send("preview:refresh"), 1000)
     ];
     return () => timers.forEach((timer) => window.clearTimeout(timer));
-  }, [send, previewItemFormIds, previewSex]);
+  }, [send, previewKey, previewSex]);
+
+  // The plugin chooses the slot of each ring from those that the other items leave free.
+  useEffect(() => {
+    if (uiMode && showSlots && wornPieces.length) send("variant:slots-request", { items: wornPieces });
+  }, [send, uiMode, showSlots, wornKey]);
 
   useEffect(() => {
     if (loadedRevision === null) return;
@@ -130,6 +141,7 @@ export function App() {
       revision: loadedRevision,
       enabled,
       hoverPreview,
+      showSlots,
       previewSex,
       managedNpcs,
       outfits: outfits.map((name) => ({
@@ -137,7 +149,7 @@ export function App() {
         variants: (outfitVariants[name] ?? ["Default"]).map((variant) => ({ name: variant, items: variantItems[variantKey(name, variant)] ?? [] }))
       }))
     });
-  }, [send, loadedRevision, enabled, hoverPreview, previewSex, managedNpcs, outfits, outfitVariants, variantItems]);
+  }, [send, loadedRevision, enabled, hoverPreview, showSlots, previewSex, managedNpcs, outfits, outfitVariants, variantItems]);
 
   const addItem = (item: ArmorInfo) => {
     if (!selectedOutfit || !selectedVariant) return;
@@ -152,6 +164,12 @@ export function App() {
     if (!selectedOutfit || !selectedVariant) return;
     const key = variantKey(selectedOutfit, selectedVariant);
     setVariantItems((current) => ({ ...current, [key]: (current[key] ?? []).map((item) => item.formId === formId ? { ...item, hidden: !item.hidden } : item) }));
+  };
+
+  const setItemFinger = (formId: string, finger: string) => {
+    if (!selectedOutfit || !selectedVariant) return;
+    const key = variantKey(selectedOutfit, selectedVariant);
+    setVariantItems((current) => ({ ...current, [key]: (current[key] ?? []).map((item) => item.formId === formId ? { ...item, finger: finger || undefined } : item) }));
   };
 
   const removeItem = (formId: string) => {
@@ -257,8 +275,8 @@ export function App() {
       <div className="app-layout grid h-[calc(100vh-6.5rem)] grid-cols-[15rem_minmax(0,1fr)]">
         <Sidebar screen={screen} onScreenChange={setScreen} />
         <section className="min-h-0 overflow-hidden">
-          {screen === "options" && <OptionsPanel enabled={enabled} hoverPreview={hoverPreview} onEnabledChange={setEnabled} onHoverPreviewChange={(checked) => { setHoverPreview(checked); if (!checked) setHoveredItem(null); }} />}
-          {screen === "wardrobes" && <WardrobesPanel plugins={plugins} items={armorList.plugin === selectedPlugin ? armorList.items : []} outfits={outfits} variants={selectedOutfit ? outfitVariants[selectedOutfit] ?? ["Default"] : []} selectedOutfit={selectedOutfit} selectedVariant={selectedVariant} selectedPlugin={selectedPlugin} query={query} variantItems={selectedItems} preview={preview} previewSex={previewSex} onPreviewSexChange={setPreviewSex} onPreviewOrbit={(dx) => send("preview:orbit", { dx, dy: 0 })} onItemHover={hoverPreview ? setHoveredItem : () => undefined} onOutfitSelect={selectOutfit} onVariantSelect={setSelectedVariant} onPluginSelect={selectPlugin} onQueryChange={setQuery} onItemAdd={addItem} onItemHiddenToggle={toggleItemHidden} onItemRemove={removeItem} onOutfitAdd={() => setShowAddOutfit(true)} onOutfitRename={() => setShowRenameOutfit(true)} onOutfitRemove={() => setShowRemoveOutfit(true)} onVariantAdd={() => setShowAddVariant(true)} onVariantRename={() => setShowRenameVariant(true)} onVariantRemove={() => setShowRemoveVariant(true)} />}
+          {screen === "options" && <OptionsPanel enabled={enabled} hoverPreview={hoverPreview} showSlots={showSlots} onShowSlotsChange={setShowSlots} onEnabledChange={setEnabled} onHoverPreviewChange={(checked) => { setHoverPreview(checked); if (!checked) setHoveredItem(null); }} />}
+          {screen === "wardrobes" && <WardrobesPanel plugins={plugins} items={armorList.plugin === selectedPlugin ? armorList.items : []} outfits={outfits} variants={selectedOutfit ? outfitVariants[selectedOutfit] ?? ["Default"] : []} selectedOutfit={selectedOutfit} selectedVariant={selectedVariant} selectedPlugin={selectedPlugin} query={query} variantItems={selectedItems} slots={showSlots ? variantSlots : undefined} preview={preview} previewSex={previewSex} onPreviewSexChange={setPreviewSex} onPreviewOrbit={(dx) => send("preview:orbit", { dx, dy: 0 })} onItemHover={hoverPreview ? setHoveredItem : () => undefined} onOutfitSelect={selectOutfit} onVariantSelect={setSelectedVariant} onPluginSelect={selectPlugin} onQueryChange={setQuery} onItemAdd={addItem} onItemHiddenToggle={toggleItemHidden} onItemFingerChange={setItemFinger} onItemRemove={removeItem} onOutfitAdd={() => setShowAddOutfit(true)} onOutfitRename={() => setShowRenameOutfit(true)} onOutfitRemove={() => setShowRemoveOutfit(true)} onVariantAdd={() => setShowAddVariant(true)} onVariantRename={() => setShowRenameVariant(true)} onVariantRemove={() => setShowRemoveVariant(true)} />}
           {screen === "add-npcs" && <AddNpcsPanel radius={npcRadius} onRadiusChange={setNpcRadius} npcs={nearbyNpcs} managedNpcIds={managedNpcs.map((npc) => npc.formId)} />}
           {screen === "managed-npcs" && <ManagedNpcsPanel npcs={managedNpcs} nearbyNpcs={nearbyNpcs} outfits={outfits.map((name) => ({ name, variants: outfitVariants[name] ?? ["Default"] }))} />}
         </section>

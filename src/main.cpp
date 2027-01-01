@@ -59,11 +59,12 @@ namespace
     PreviewSex g_previewSex = kPreviewFemale;
     // True while the wardrobe is on screen, whether or not a view is currently drawing.
     bool g_previewWanted = false;
-    std::vector<RE::FormID> g_previewEquipment;
+    std::vector<OutfitRuntime::PreviewItem> g_previewEquipment;
     nlohmann::json g_outfits = {
         { "enabled", true },
         { "outfits", nlohmann::json::array() },
         { "hoverPreview", false },
+        { "showSlots", false },
         { "previewSex", "female" },
         { "managedNpcs", nlohmann::json::array() }
     };
@@ -347,25 +348,23 @@ namespace
         return end == position + 1 || !std::isfinite(value) ? 0.0F : value;
     }
 
-    std::vector<RE::FormID> ReadPreviewItems(const char* argument)
+    std::vector<OutfitRuntime::PreviewItem> ReadPreviewItems(const char* argument)
     {
-        std::vector<RE::FormID> items;
-        if (!argument) return items;
-        const char* position = std::strstr(argument, "\"items\"");
-        position = position ? std::strchr(position, '[') : nullptr;
-        if (!position) return items;
-
-        while ((position = std::strchr(position, '"')) != nullptr) {
-            const char* begin = ++position;
-            const char* end = std::strchr(begin, '"');
-            if (!end) break;
-            std::uint32_t formId = 0;
-            const auto result = std::from_chars(begin, end, formId, 16);
-            if (result.ec == std::errc{} && result.ptr == end &&
-                std::find(items.begin(), items.end(), formId) == items.end()) {
-                items.push_back(formId);
-            }
-            position = end + 1;
+        std::vector<OutfitRuntime::PreviewItem> items;
+        const auto parsed = nlohmann::json::parse(argument ? argument : "", nullptr, false);
+        if (!parsed.is_object() || !parsed.contains("items") || !parsed["items"].is_array()) return items;
+        for (const auto& source : parsed["items"]) {
+            if (!source.is_object()) continue;
+            const auto text = source.value("formId", nlohmann::json{});
+            const auto finger = source.value("finger", nlohmann::json{});
+            if (!text.is_string()) continue;
+            const auto& id = text.get_ref<const std::string&>();
+            OutfitRuntime::PreviewItem item;
+            const auto result = std::from_chars(id.data(), id.data() + id.size(), item.armorId, 16);
+            if (result.ec != std::errc{} || result.ptr != id.data() + id.size() ||
+                std::ranges::contains(items, item.armorId, &OutfitRuntime::PreviewItem::armorId)) continue;
+            if (finger.is_string()) item.finger = RingModel::FingerFromKey(finger.get_ref<const std::string&>());
+            items.push_back(item);
         }
         return items;
     }
@@ -656,6 +655,26 @@ namespace
         return stream.str();
     }
 
+    void OnVariantSlotsRequested(MAGELIGHT_API::ViewId view, const char* argument, void*)
+    {
+        PostToGame([view, items = ReadPreviewItems(argument)] {
+            const auto* preview = PreviewActor();
+            const auto* player = RE::PlayerCharacter::GetSingleton();
+            const auto* race = preview ? preview->GetRace() : player ? player->GetRace() : nullptr;
+            if (!race || !g_magelight.v4()) return;
+            auto slots = nlohmann::json::object();
+            const auto masks = OutfitRuntime::DrawnSlots(items, *race);
+            for (std::size_t index = 0; index < items.size(); ++index) {
+                auto numbers = nlohmann::json::array();
+                for (std::uint32_t bit = 0; bit < 32; ++bit) {
+                    if ((masks[index] & (1u << bit)) != 0) numbers.push_back(30 + bit);
+                }
+                slots[HexIndex(items[index].armorId, 8)] = std::move(numbers);
+            }
+            g_magelight.v4()->InteropCall(view, "variant:slots", slots.dump().c_str());
+        });
+    }
+
     PluginInfo DescribePlugin(const RE::TESFile& file)
     {
         PluginInfo plugin;
@@ -830,6 +849,9 @@ namespace
         item["localId"] = HexIndex(id->localId, 3);
         item["available"] = available;
         if (const auto hidden = source.find("hidden"); hidden != source.end() && *hidden == true) item["hidden"] = true;
+        if (const auto finger = RingModel::FingerFromKey(JsonString(source, "finger")); finger && JsonString(item, "slot") == "Ring") {
+            item["finger"] = RingModel::FingerKey(*finger);
+        }
         return item;
     }
 
@@ -911,12 +933,14 @@ namespace
             { "enabled", true },
             { "outfits", nlohmann::json::array() },
             { "hoverPreview", false },
+            { "showSlots", false },
             { "previewSex", "female" },
             { "managedNpcs", nlohmann::json::array() }
         };
         if (!input.is_object()) return output;
         if (input.contains("enabled") && input["enabled"].is_boolean()) output["enabled"] = input["enabled"];
         if (input.contains("hoverPreview") && input["hoverPreview"].is_boolean()) output["hoverPreview"] = input["hoverPreview"];
+        if (input.contains("showSlots") && input["showSlots"].is_boolean()) output["showSlots"] = input["showSlots"];
         if (input.contains("previewSex") && input["previewSex"] == "male") output["previewSex"] = "male";
         std::unordered_set<std::string> npcIds;
         const auto managedNpcs = input.value("managedNpcs", nlohmann::json::array());
@@ -1758,6 +1782,7 @@ namespace
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "preview:orbit", &OnPreviewOrbit, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "preview:refresh", &OnPreviewRefresh, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "preview:set-items", &OnPreviewSetItems, nullptr);
+        g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "variant:slots-request", &OnVariantSlotsRequested, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "preview:set-sex", &OnPreviewSetSex, nullptr);
         g_magelight.v4()->RegisterJSListenerEx(g_wardrobeView, "wardrobe:close", &OnWardrobeClose, nullptr);
         g_magelight.onClose(g_wardrobeView, &OnWardrobeHidden);

@@ -23,6 +23,7 @@ export function SkyrimSelect({ options, initialValue, value: controlledValue, pl
   const [internalValue, setInternalValue] = useState(initialValue ?? "");
   const [query, setQuery] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const suppressToggleUntilRef = useRef(0);
   const value = controlledValue ?? internalValue;
   const normalizedOptions = options.map((option) => typeof option === "string" ? { value: option, label: option } : option);
@@ -36,6 +37,11 @@ export function SkyrimSelect({ options, initialValue, value: controlledValue, pl
     document.addEventListener("mousedown", closeOnOutsideClick);
     return () => document.removeEventListener("mousedown", closeOnOutsideClick);
   }, []);
+
+  // Inside a list that scrolls, the menu can open below its visible part.
+  useEffect(() => {
+    if (open) menuRef.current?.scrollIntoView({ block: "nearest" });
+  }, [open]);
 
   const select = (nextValue: string) => {
     suppressToggleUntilRef.current = Date.now() + 200;
@@ -66,7 +72,7 @@ export function SkyrimSelect({ options, initialValue, value: controlledValue, pl
         <ChevronDown className={open ? "rotate-180" : ""} size={20} />
       </button>
       {open && (
-        <div className="skyrim-dropdown-menu" role="listbox" aria-label="Select option">
+        <div className="skyrim-dropdown-menu" ref={menuRef} role="listbox" aria-label="Select option">
           {searchable && (
             <label className="skyrim-dropdown-search">
               <Search size={18} />

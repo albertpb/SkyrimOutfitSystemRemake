@@ -405,6 +405,9 @@ body {
   background: linear-gradient(90deg, rgb(178 112 29 / 35%), transparent);
   color: #e2b975;
 }
+.finger-select { margin-top: .4rem; max-width: 13rem; }
+.finger-select .skyrim-dropdown-trigger { font-size: 1.08rem; height: 2rem; }
+.finger-select .skyrim-dropdown-option { font-size: 1.08rem; min-height: 2.1rem; padding: .35rem .8rem; }
 .skyrim-dropdown-option.group-label { color: #d5a45e; cursor: default; font-size: 1.05rem; letter-spacing: .06em; opacity: .8; text-transform: uppercase; }
 .skyrim-dropdown-option.indented { padding-left: 1.6rem; position: relative; }
 .skyrim-dropdown-option.indented::before { color: #947344; content: "›"; left: .75rem; position: absolute; }
