@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useChannel, useSend, useUIMode } from "@magelight/react";
 import { ConfirmRemovalModal } from "./components/ConfirmRemovalModal";
+import { HelpModal } from "./components/HelpModal";
 import { OptionsPanel } from "./components/OptionsPanel";
 import { AddNpcsPanel, type NearbyNpc } from "./components/AddNpcsPanel";
 import { ManagedNpcsPanel, assignmentKeys, type ManagedNpc, type OutfitAssignment } from "./components/ManagedNpcsPanel";
@@ -22,7 +23,7 @@ interface PreviewPayload {
 
 interface StoredVariant { name: string; items: ArmorInfo[]; }
 interface StoredOutfit { name: string; variants: StoredVariant[]; }
-interface StoredWardrobes { enabled: boolean; outfits: StoredOutfit[]; hoverPreview: boolean; showSlots?: boolean; previewSex?: PreviewSex; managedNpcs: ManagedNpc[]; revision?: number; }
+interface StoredWardrobes { enabled: boolean; outfits: StoredOutfit[]; hoverPreview: boolean; showSlots?: boolean; previewSex?: PreviewSex; managedNpcs: ManagedNpc[]; revision?: number; canShowOutfits?: boolean; }
 
 export function App() {
   const send = useSend();
@@ -40,6 +41,7 @@ export function App() {
   const [outfitVariants, setOutfitVariants] = useState<Record<string, string[]>>({});
   const [selectedOutfit, setSelectedOutfit] = useState("");
   const [selectedVariant, setSelectedVariant] = useState("");
+  const [showHelp, setShowHelp] = useState(false);
   const [showAddOutfit, setShowAddOutfit] = useState(false);
   const [showAddVariant, setShowAddVariant] = useState(false);
   const [showRenameOutfit, setShowRenameOutfit] = useState(false);
@@ -270,7 +272,8 @@ export function App() {
       <header className="hero-header flex h-[6.5rem] items-center px-8">
         <div className="logo-rune mr-6"><span>S</span></div>
         <div className="uppercase tracking-[0.16em]"><strong className="block text-[2.7rem] font-normal text-parchment">SOS</strong><span className="wordmark-subtitle text-[1.2rem] text-parchment/85">Skyrim Outfit System</span></div>
-        <div className="ml-auto flex gap-3"><button className="header-button">?</button><button className="header-button" onClick={() => send("wardrobe:close")}>X</button></div>
+        {storedWardrobes?.canShowOutfits === false && <p className="outfits-disabled" role="alert"><strong>Outfits are turned off.</strong> Another mod probably changes the same part of the game, such as Dynamic Armor Variants. Your outfits are kept, but they will not be shown.</p>}
+        <div className="ml-auto flex gap-3"><button className="header-button tooltip tooltip-left" data-tip="How to use" aria-label="How to use" onClick={() => setShowHelp(true)}>?</button><button className="header-button tooltip tooltip-left" data-tip="Close" aria-label="Close" onClick={() => send("wardrobe:close")}>X</button></div>
       </header>
       <div className="app-layout grid h-[calc(100vh-6.5rem)] grid-cols-[15rem_minmax(0,1fr)]">
         <Sidebar screen={screen} onScreenChange={setScreen} />
@@ -281,6 +284,7 @@ export function App() {
           {screen === "managed-npcs" && <ManagedNpcsPanel npcs={managedNpcs} nearbyNpcs={nearbyNpcs} outfits={outfits.map((name) => ({ name, variants: outfitVariants[name] ?? ["Default"] }))} />}
         </section>
       </div>
+      {showHelp && <HelpModal onClose={() => setShowHelp(false)} />}
       {showAddOutfit && <TextInputModal title="Create outfit" label="Outfit name" takenNames={outfits} placeholder="Enter a name..." confirmLabel="Create" onConfirm={addOutfit} onClose={() => setShowAddOutfit(false)} />}
       {showRenameOutfit && selectedOutfit && <TextInputModal title="Rename outfit" label="Outfit name" confirmLabel="Rename" initialValue={selectedOutfit} takenNames={outfits.filter((name) => name !== selectedOutfit)} onConfirm={renameOutfit} onClose={() => setShowRenameOutfit(false)} />}
       {showRemoveOutfit && selectedOutfit && <ConfirmRemovalModal title="Remove outfit" onConfirm={removeOutfit} onClose={() => setShowRemoveOutfit(false)}>

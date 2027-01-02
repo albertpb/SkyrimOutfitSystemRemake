@@ -460,11 +460,18 @@ namespace
         return actor && !actor->IsDeleted() ? actor.get() : nullptr;
     }
 
+    // Null when the mod's esp is not enabled.
+    RE::TESNPC* PreviewActorBase()
+    {
+        auto* data = RE::TESDataHandler::GetSingleton();
+        return data ? data->LookupForm<RE::TESNPC>(kPreviewActorLocalIds[g_previewSex], kPluginFile) : nullptr;
+    }
+
     RE::Actor* AcquirePreviewActor()
     {
         auto* player = RE::PlayerCharacter::GetSingleton();
         auto* data = RE::TESDataHandler::GetSingleton();
-        auto* base = data ? data->LookupForm<RE::TESNPC>(kPreviewActorLocalIds[g_previewSex], kPluginFile) : nullptr;
+        auto* base = PreviewActorBase();
         if (!player || !data || !base || !player->GetParentCell()) return nullptr;
 
         // Keep the renderer actor in the loaded cell but far away horizontally. A vertical offset is resolved by the
@@ -554,7 +561,7 @@ namespace
         }
         auto* actor = AcquirePreviewActor();
         if (!actor) {
-            SendPreviewState("unavailable", {}, "preview-actor-unavailable");
+            SendPreviewState("unavailable", {}, PreviewActorBase() ? "preview-actor-unavailable" : "plugin-not-enabled");
             SKSE::log::warn("Preview actor {}:{:08X} is unavailable", kPluginFile, kPreviewActorLocalIds[g_previewSex]);
             return;
         }
@@ -1081,6 +1088,7 @@ namespace
         if (!view || !g_magelight.v4()) return;
         auto state = g_outfits;
         state["revision"] = g_outfitsRevision;
+        state["canShowOutfits"] = OutfitRuntime::CanShowOutfits();
         g_magelight.v4()->InteropCall(view, "outfits:state", state.dump().c_str());
     }
 

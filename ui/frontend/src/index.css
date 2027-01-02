@@ -229,8 +229,14 @@ body {
   color: #f3d5a3;
   outline: none;
 }
+/* Not with opacity on the button, which would fade its tooltip too. */
 .selector-action:disabled {
+  background: #1b1611;
+  border-color: rgb(120 96 62 / 35%);
+  box-shadow: none;
   cursor: not-allowed;
+}
+.selector-action:disabled svg {
   opacity: 0.35;
 }
 .modal-backdrop {
@@ -625,6 +631,23 @@ body {
   background: linear-gradient(90deg, rgb(61 46 29 / 52%), transparent);
   border-color: rgb(213 164 94 / 55%);
 }
+/* The theme is ours, so daisyUI's tooltip has no colors of its own. */
+.tooltip {
+  --color-neutral: #4a3520;
+  --color-neutral-content: #f5e6cc;
+  --radius-field: 0.35rem;
+}
+.tooltip[data-tip]::before {
+  font-style: normal;
+  box-shadow: 0 0.3rem 1rem rgb(0 0 0 / 60%);
+  font-size: 1.25rem;
+  max-width: 28rem;
+  padding: 0.5rem 0.9rem;
+}
+.tooltip:hover::before,
+.tooltip:hover::after {
+  transition-delay: 0.4s;
+}
 .item-thumbnail {
   align-items: center;
   color: #d7b27a;
@@ -742,6 +765,14 @@ body {
 .managed-world-field:last-child .skyrim-dropdown-menu { bottom: calc(100% + 0.3rem); top: auto; }
 .confirm-removal-modal p { color: #decdb5; font-size: 1.25rem; margin: .5rem 0; }
 .confirm-removal-modal strong { color: #e4ba7d; }
+.help-modal { max-width: 46rem; }
+.help-modal ol { display: grid; gap: .6rem; list-style: decimal; margin: 0; padding-left: 1.8rem; }
+.help-modal li, .help-modal p { color: #decdb5; font-size: 1.25rem; }
+.help-modal p { margin: 1rem 0 0; }
+.help-modal strong { color: #e4ba7d; }
+.outfits-disabled { background: rgb(60 22 16 / 90%); border: 1px solid #b0584a; color: #f0d6c8; font-size: 1.15rem; line-height: 1.35; margin: 0 2rem; max-width: 48rem; padding: .6rem 1rem; }
+.outfits-disabled strong { color: #ff9f8a; }
+.add-refused { border-top: 1px solid rgb(213 164 94 / 45%); color: #e58a78; flex: none; font-size: 1.26rem; margin: 0; padding-top: .8rem; text-align: center; }
 .confirm-removal-button { align-items: center; display: inline-flex; gap: .45rem; justify-content: center; }
 .confirm-removal-button:hover { background: linear-gradient(180deg, #984a3e, #612a25); }
 

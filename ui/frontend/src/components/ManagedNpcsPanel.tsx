@@ -122,7 +122,7 @@ export function ManagedNpcsPanel({ npcs, nearbyNpcs, outfits }: { npcs: ManagedN
             return <button className={`npc-list-item ${npc.formId === selectedNpc?.formId ? "selected" : ""}`} key={npc.formId} onClick={() => setSelectedId(npc.formId)}>
               <span className="npc-portrait npc-portrait-compact"><Users size={22} /></span>
               <span className="min-w-0 flex-1 text-left"><strong className="block truncate">{npc.name}</strong><small className="block truncate">{nearby ? `${nearby.distance.toFixed(1)} m away` : npc.available === false ? `Unavailable · ${npc.plugin}` : "Managed NPC"}</small></span>
-              <span className="npc-remove-button" role="button" aria-label={`Remove ${npc.name}`} title={`Remove ${npc.name}`} onClick={(event) => { event.stopPropagation(); setPendingRemoval(npc); }}><Trash2 size={18} /></span>
+              <span className="npc-remove-button tooltip tooltip-left" role="button" aria-label={`Remove ${npc.name}`} data-tip="Remove NPC" onClick={(event) => { event.stopPropagation(); setPendingRemoval(npc); }}><Trash2 size={18} /></span>
             </button>;
           }) : <p className="empty-state">No managed NPCs found.</p>}
         </div>
@@ -146,7 +146,7 @@ export function ManagedNpcsPanel({ npcs, nearbyNpcs, outfits }: { npcs: ManagedN
           <div className="managed-weather-tabs" role="tablist" aria-label="Weather">
             {weatherTabs.map(({ suffix, label }) => {
               const assigned = suffix !== "" && locationFields.some(({ key }) => selectedNpc[`${key}${suffix}`]?.outfit);
-              return <button key={label} type="button" role="tab" aria-selected={weather === suffix} className={weather === suffix ? "selected" : ""} onClick={() => setWeather(suffix)}>{label}{assigned && <i title="Has outfits assigned" />}</button>;
+              return <button key={label} type="button" role="tab" aria-selected={weather === suffix} className={weather === suffix ? "selected" : ""} onClick={() => setWeather(suffix)}>{label}{assigned && <i className="tooltip tooltip-top" data-tip="Has outfits assigned" />}</button>;
             })}
           </div>
           {locationFields.map(({ key, label }) => assignmentField(`${key}${weather}`, label))}

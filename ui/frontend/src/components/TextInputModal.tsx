@@ -32,7 +32,7 @@ export function TextInputModal({ title, label, placeholder, confirmLabel = "Conf
       <section className="outfit-modal" role="dialog" aria-modal="true" aria-labelledby="outfit-modal-title">
         <header className="modal-header">
           <h2 id="outfit-modal-title">{title}</h2>
-          <button className="icon-button" type="button" aria-label="Close modal" title="Close" onClick={onClose}><X /></button>
+          <button className="icon-button tooltip tooltip-left" type="button" aria-label="Close modal" data-tip="Close" onClick={onClose}><X /></button>
         </header>
         <form onSubmit={submit}>
           <label className="modal-field">

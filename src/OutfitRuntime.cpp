@@ -601,6 +601,8 @@ namespace
         static inline REL::Relocation<decltype(Update)> original;
     };
 
+    bool g_canShowOutfits = false;
+
     template <bool AE>
     bool ApplyEssentialHooks()
     {
@@ -677,14 +679,18 @@ void OutfitRuntime::InstallHooks()
     g_localTrampoline = std::make_unique<SKSE::Trampoline>("SkyrimOutfitSystemRemake.local");
     g_localTrampoline->create(64 * 1024);
     if (!(REL::Module::IsAE() ? ApplyEssentialHooks<true>() : ApplyEssentialHooks<false>())) {
-        SKSE::log::critical("This version of the game is not supported; outfits will not be shown");
+        SKSE::log::critical("Outfits will not be shown: another mod probably changed the same part of the game (Dynamic Armor Variants "
+            "does), or this version of the game is not supported");
         return;
     }
+    g_canShowOutfits = true;
     SKSE::log::info("Installed visual outfit ArmorAddon hooks");
     if (REL::Module::IsAE()) ApplyWornArmorHooks<true>(); else ApplyWornArmorHooks<false>();
     PlayerUpdateHook::Install();
     RingAddons::InstallHooks();
 }
+
+bool OutfitRuntime::CanShowOutfits() { return g_canShowOutfits; }
 
 void OutfitRuntime::InitializeEvents()
 {

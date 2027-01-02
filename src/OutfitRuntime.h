@@ -38,6 +38,8 @@ namespace OutfitRuntime
     };
 
     void InstallHooks();
+    // False when the hooks that draw the outfits could not be installed, usually because of another mod.
+    bool CanShowOutfits();
     void InitializeEvents();
     void Configure(const nlohmann::json& data);
     void RefreshAll();
